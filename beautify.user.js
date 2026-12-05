@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         beautify
 // @namespace    http://tampermonkey.net/
-// @version      8.1.0
+// @version      8.1.1
 // @description  独立控制指定网站的页面美化与元素屏蔽
 // @match        *://tieba.baidu.com/*
 // @match        *://*.tieba.baidu.com/*
@@ -33,8 +33,16 @@
 // @match        *://*.sehuatang.net/*
 // @match        *://xsijishe.com/*
 // @match        *://*.xsijishe.com/*
-// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.0
-// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.0
+// @match        *://m.youtube.com/*
+// @match        *://*.m.youtube.com/*
+// @match        *://v2ex.com/*
+// @match        *://*.v2ex.com/*
+// @match        *://linux.do/*
+// @match        *://*.linux.do/*
+// @match        *://www.nodeseek.com/*
+// @match        *://*.www.nodeseek.com/*
+// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.1
+// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.1
 // @run-at       document-start
 // @noframes
 // @grant        GM_registerMenuCommand
@@ -132,6 +140,9 @@
                 { sel: '.main-page-wrap', at: '主区', what: '宽度拉伸', page: 'home', css: { 'max-width': 'none' } },
                 // ── 全站 ──
                 { sel: '.nav-bar-v2-fixed', at: '顶栏', what: '宽度拉伸', css: { 'max-width': 'none' } },
+                { sel: '.nav-bar-fixed', at: '顶栏', what: '宽度限制为 100%', page: 'thread', css: { 'max-width': '100%' } },
+                { sel: '.content', what: '清除底部内边距', page: 'thread', css: { 'padding-bottom': '0' } },
+                { sel: '.pb-comment-item', at: '楼层', what: '清除内边距', page: 'thread', css: { padding: '0' } },
             ],
 
             block: [
@@ -141,6 +152,9 @@
                 { sel: '.login', at: '底部', what: '登录提示', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.icon_tshows', at: '楼层 > 楼主', what: '等级', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.level-icon', at: '楼层', what: '等级', page: 'thread', hosts: ['tieba.baidu.com'] },
+                { sel: '.share-comment-agree', what: '分享、评论和赞同区域', page: 'global', hosts: ['tieba.baidu.com'] },
+                { sel: '.desc-info', at: '楼主 > 信息', what: '楼主信息', page: 'thread', hosts: ['tieba.baidu.com'] },
+                { sel: '.comment-desc', at: '楼层 > 信息', what: '楼层信息', page: 'thread', hosts: ['tieba.baidu.com'] },
             ],
         },
         // ════════════ 115 网盘（115.com, 115vod.com）════════════
@@ -716,6 +730,68 @@
                 { sel: '.vtxxmpost', what: '发布', hosts: ['xsijishe.com'] },
                 { sel: '.jnpar-m-tip', at: '楼层', what: '购买', hosts: ['xsijishe.com'] },
                 { sel: '.mtw', at: '楼层', what: '人数', hosts: ['xsijishe.com'] },
+            ],
+        },
+        // ════════════ YouTube 移动版（m.youtube.com）════════════
+        {
+            id: 'youtube-mobile',
+            name: 'YouTube 移动版',
+            hosts: ['m.youtube.com'],
+            pages: { home: '首页' },
+
+            style: [],
+
+            block: [
+                { sel: 'ytm-rich-section-renderer', at: '短视频行', what: '短视频内容行', hosts: ['m.youtube.com'] },
+                { sel: 'ytm-rich-item-renderer:has(ad-slot-renderer)', at: '广告', what: '包含广告插槽的内容项', hosts: ['m.youtube.com'] },
+            ],
+        },
+        // ════════════ V2EX（v2ex.com）════════════
+        {
+            id: 'v2ex',
+            name: 'V2EX',
+            hosts: ['v2ex.com'],
+            pages: { home: '首页' },
+
+            style: [],
+
+            block: [
+                { sel: '.small', at: '帖子流 > 帖子 > 信息', what: '帖子信息', hosts: ['v2ex.com'] },
+                { sel: 'td[width="24"]', at: '帖子流 > 帖子 > 头像', what: '用户头像', hosts: ['v2ex.com'] },
+            ],
+        },
+        // ════════════ Linux.do（linux.do）════════════
+        {
+            id: 'linuxdo',
+            name: 'Linux.do',
+            hosts: ['linux.do'],
+            pages: { home: '首页' },
+
+            style: [],
+
+            block: [
+                { sel: '#main-container', what: '社区准则', hosts: ['linux.do'] },
+                { sel: '#banner', what: '警告', hosts: ['linux.do'] },
+                { sel: '.posters', at: '表格 > 第二列', what: '第二列', hosts: ['linux.do'] },
+                { sel: '.num', at: '表格 > 第三、四、五列', what: '第三、四、五列', hosts: ['linux.do'] },
+                { sel: '.link-bottom-line', at: '表格 > 行 > 信息', what: '帖子信息', hosts: ['linux.do'] },
+            ],
+        },
+        // ════════════ NodeSeek（www.nodeseek.com）════════════
+        {
+            id: 'nodeseek',
+            name: 'NodeSeek',
+            hosts: ['www.nodeseek.com'],
+            pages: { home: '首页' },
+
+            style: [
+                { sel: '.topic-carousel-panel', at: '帖子流 > 轮播帖子', what: '轮播帖子高度与普通帖子一致', css: { 'min-height': 'auto' } },
+            ],
+
+            block: [
+                { sel: '.post-list-item > a', at: '帖子流 > 帖子 > 头像', what: '用户头像', pos: '左侧', hosts: ['www.nodeseek.com'] },
+                { sel: '.post-info', at: '帖子流 > 帖子 > 信息', what: '帖子信息', pos: '右下', hosts: ['www.nodeseek.com'] },
+                { sel: '.topic-carousel-index-wrapper', at: '帖子流 > 轮播帖子 > 间隔', what: '轮播间隔', pos: '下方', hosts: ['www.nodeseek.com'] },
             ],
         },
     ];
