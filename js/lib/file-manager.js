@@ -2,7 +2,9 @@ const fs = require('fs');
 const path = require('path');
 
 function sanitizeFolderName(name) {
-    const value = String(name || '')
+    // Remove episode/part suffixes such as " 02" or " 第4話" from folder names.
+    const folderName = String(name || '').replace(/\\s+(?:\\d.*|第\\d+話.*)$/u, '');
+    const value = folderName
         .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
         .replace(/\s+/g, ' ')
         .replace(/[. ]+$/g, '')
