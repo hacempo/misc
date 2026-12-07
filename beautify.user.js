@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         beautify
 // @namespace    http://tampermonkey.net/
-// @version      8.1.1
+// @version      8.2.0
 // @description  独立控制指定网站的页面美化与元素屏蔽
 // @match        *://tieba.baidu.com/*
 // @match        *://*.tieba.baidu.com/*
@@ -41,8 +41,8 @@
 // @match        *://*.linux.do/*
 // @match        *://www.nodeseek.com/*
 // @match        *://*.www.nodeseek.com/*
-// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.1
-// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.1.1
+// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.2.0
+// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.2.0
 // @run-at       document-start
 // @noframes
 // @grant        GM_registerMenuCommand
@@ -59,14 +59,33 @@
  *  文件分层（自上而下，下层只依赖上层）：
  *
  *    第 1 层  数据     SITES：站点、页面、全部规则。新增/调整规则只改这里。
- *    第 2 层  模型     把数据规整成运行时对象（规则 ID、默认页签、路径匹配）。
+ *    第 2 层  模型     把数据规整成运行时对象（规则 ID、默认页签、路径匹配、作用域），
+ *                      并对数据做统一校验（见下方「规则编写契约」）。
  *    第 3 层  存储     开关状态的读写与跨标签页同步（含旧版数据兼容）。
  *    第 4 层  应用     StyleEngine（CSS 注入）、脚本规则（需要 JS 的特殊规则）、
- *                      Runtime（刷新调度 + 单页应用路由监听）。
+ *                      Runtime（刷新调度 + 单页应用路由监听）、
+ *                      RuleProbe（检测规则在当前页是否生效，只读）。
  *    第 5 层  界面     设置面板（油猴菜单 → 设置）。
  *    第 6 层  启动     注册菜单；若当前网站在列表中则启动 Runtime。
  *
  *  想加一条规则？只需在第 1 层对应站点的 style / block 数组里加一行。
+ *
+ *  ── 规则编写契约（给增删规则的 AI / 人，加载时由第 2 层强制校验）──────
+ *   1. 只改第 1 层的 SITES，不改第 2 层及以后的任何代码。
+ *   2. 只能用下方「规则字段」里列出的字段名。字段名拼错 / 未知、类型不对、
+ *      引用了不存在的 route、script 规则缺 id 或 title 等，该条规则会被丢弃
+ *      （不会悄悄变成全站生效），并在控制台和设置面板顶栏（⚠ 数字）提示。
+ *   3. style 数组的顺序 = CSS 层叠顺序：新规则追加在合适位置，不得重排已有规则。
+ *   4. 自动 id 由 sel / hosts / paths / except / pathIncludes / media / css / off
+ *      算出，改动其中任何一项都会让用户保存的开关恢复默认；要保留开关状态，
+ *      就先手写 id（值取改动前的自动 id）。at / what / pos / page / exact / scope
+ *      不参与自动 id。已发布的手写 id、legacyIds 一律不得改动。
+ *   5. 全站规则（page 为 global，或站点有多个内容页时省略 page）必须声明作用域：
+ *      写 scope，或写 paths / except。
+ *      确认全站都生效就写 scope: 'all'。未声明的会显示「全站 · 未细分」并在控制台汇总。
+ *   6. 选择器相同、只有 scope 不同的两条规则，必须手写不同的 id，否则开关会互相影响。
+ *   7. 新增站点：同时在文件头加 @match（*://域名/* 与 *://*.域名/*），
+ *      保持与 hosts 一致；每次修改递增 @version，并同步 @updateURL / @downloadURL 的 ?v=。
  * ════════════════════════════════════════════════════════════════════
  */
 
@@ -106,6 +125,22 @@
      *   media         仅在该媒体查询下生效，如 '(min-width: 800px)'。
      *   off           true = 默认关闭（用户可在设置里打开）。
      *   （paths 与 pathIncludes 同时出现时，满足其一即生效。）
+     *
+     *   ── 作用域（给页面起名，再用名字划定规则在哪些页面生效）──
+     *   routes   【站点级，可选】站点内的页面路由，供规则的 scope 引用：
+     *              routes: {
+     *                  home:   { paths: ['/'], exact: true },
+     *                  search: { paths: ['/search'] },
+     *                  people: { label: '用户', paths: ['/people'] },
+     *              }
+     *            每项可写 label、paths（前缀匹配）、exact、pathIncludes，
+     *            paths / pathIncludes 至少写一个；label 省略时取 pages 里同 id 的名称。
+     *   scope    【规则级，可选】只有三种写法：
+     *              scope: 'all'                    已确认：站点所有页面都生效（全站）
+     *              scope: { only: ['home', ...] }  白名单：只在这些路由生效，界面显示生效页面
+     *              scope: { except: ['search'] }   黑名单：这些路由不生效，界面显示失效页面
+     *            不能与 paths / exact / pathIncludes / except 混用；
+     *            旧的 paths / except 写法仍然有效，界面上同样按白 / 黑名单显示。
      *
      *   ── 特殊规则 ──
      *   script        需要 JS 才能完成的规则（如 Shadow DOM），值为
@@ -250,6 +285,12 @@
             name: '知乎',
             hosts: ['www.zhihu.com'],
             pages: { global: '全站', home: '首页', question: '回答', search: '搜索' },
+            routes: {
+                home: { paths: ['/'], exact: true },
+                question: { paths: ['/question'] },
+                search: { paths: ['/search'] },
+                people: { label: '用户', paths: ['/people'] },
+            },
 
             style: [
                 // ── 回答 ──
@@ -821,10 +862,8 @@
     const matchesHost = (route, host) =>
         !route.hosts || route.hosts.some(domain => hostMatches(host, domain));
 
-    /** 规则的域名 / 路径条件是否满足（不含开关状态）。 */
-    function matchesRoute(route, host, path) {
-        if (!matchesHost(route, host)) return false;
-
+    /** paths / exact / pathIncludes 的「正向」条件；一条都没写 = 所有路径都满足。 */
+    function matchesPositive(route, path) {
         const positives = [];
         if (route.paths) {
             positives.push(route.exact
@@ -834,9 +873,19 @@
         if (route.pathIncludes) {
             positives.push(route.pathIncludes.some(part => path.includes(part)));
         }
-        if (positives.length && !positives.some(Boolean)) return false;
+        return !positives.length || positives.some(Boolean);
+    }
 
-        return !(route.except && route.except.some(prefix => pathHasPrefix(path, prefix)));
+    /** 规则的域名 / 路径 / 作用域条件是否满足（不含开关状态）。 */
+    function matchesRoute(route, host, path) {
+        if (!matchesHost(route, host)) return false;
+        if (!matchesPositive(route, path)) return false;
+        if (route.except && route.except.some(prefix => pathHasPrefix(path, prefix))) return false;
+
+        const { scope } = route;   // 具名路由写成的白 / 黑名单（见 routes / scope）
+        if (scope?.only && !scope.only.some(def => matchesPositive(def, path))) return false;
+        if (scope?.except && scope.except.some(def => matchesPositive(def, path))) return false;
+        return true;
     }
 
     // ---- 规则 ID ----
@@ -869,6 +918,49 @@
         return 'rule-' + fnv1a(feature + ':' + identity);
     }
 
+    // ---- 校验 ----
+    //
+    // 数据在加载时统一校验，问题分两级：
+    //   错误：这条规则（或站点 / 路由）有明显错误，直接丢弃——不会悄悄变成「全站生效」。
+    //   提示：能运行，但很可能不是作者想要的。
+    // 全部问题收集在 issues：控制台汇总输出，设置面板顶栏显示数量。
+
+    const issues = [];   // { fatal, where, message }
+    const report = (fatal, where, message) => { issues.push({ fatal, where, message }); };
+
+    function makeChecker(where) {
+        const checker = {
+            failed: false,
+            fail(message) { checker.failed = true; report(true, where, message); },
+            warn(message) { report(false, where, message); },
+        };
+        return checker;
+    }
+
+    const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const isStringList = value =>
+        Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item !== '');
+
+    const SITE_KEYS = new Set(['id', 'name', 'hosts', 'legacyIds', 'pages', 'routes', 'style', 'block']);
+    const RULE_KEYS = new Set([
+        'sel', 'at', 'what', 'pos', 'page', 'css', 'hosts', 'paths', 'exact', 'pathIncludes',
+        'except', 'media', 'off', 'script', 'note', 'title', 'id', 'scope',
+    ]);
+    const ROUTE_KEYS = new Set(['label', 'paths', 'exact', 'pathIncludes']);
+    const SCOPE_KEYS = new Set(['only', 'except']);
+    const RULE_TYPES = {
+        sel: 'string', at: 'string', what: 'string', pos: 'string', page: 'string', title: 'string',
+        id: 'string', media: 'string', script: 'string', off: 'boolean', note: 'boolean', exact: 'boolean',
+    };
+    const RULE_LISTS = ['hosts', 'paths', 'pathIncludes', 'except'];
+    const LEGACY_ROUTE_KEYS = ['paths', 'exact', 'pathIncludes', 'except'];
+
+    function checkKeys(object, allowed, checker) {
+        for (const key of Object.keys(object)) {
+            if (!allowed.has(key)) checker.fail(`未知字段 "${key}"（拼写错误？）`);
+        }
+    }
+
     // ---- 构建 ----
 
     const warn = message => console.warn('[beautify] ' + message);
@@ -880,15 +972,148 @@
         return parts;
     }
 
+    /** 路由 → 人话：'/search（含子路径）'、'/（精确）'、'含 /status/'。 */
+    const describeRoute = def => [
+        ...(def.paths || []).map(path => path + (def.exact ? '（精确）' : '（含子路径）')),
+        ...(def.pathIncludes || []).map(part => '含 ' + part),
+    ].join('、');
+
+    /** 站点的 routes → { id: { id, label, paths, exact, pathIncludes } }（有错误的路由被丢弃）。 */
+    function buildRoutes(rawSite, pages) {
+        const routes = {};
+        if (rawSite.routes === undefined) return routes;
+        if (!isPlainObject(rawSite.routes)) {
+            report(true, `${rawSite.id}/routes`, 'routes 必须是对象');
+            return routes;
+        }
+        for (const [id, def] of Object.entries(rawSite.routes)) {
+            const c = makeChecker(`${rawSite.id}/routes/${id}`);
+            if (!isPlainObject(def)) { c.fail('路由定义必须是对象'); continue; }
+            checkKeys(def, ROUTE_KEYS, c);
+            if (def.label !== undefined && (typeof def.label !== 'string' || !def.label)) c.fail('label 必须是非空字符串');
+            for (const key of ['paths', 'pathIncludes']) {
+                if (def[key] !== undefined && !isStringList(def[key])) c.fail(`${key} 必须是非空的字符串数组`);
+            }
+            if (def.exact !== undefined && typeof def.exact !== 'boolean') c.fail('exact 必须是 boolean');
+            if (def.paths === undefined && def.pathIncludes === undefined) c.fail('paths / pathIncludes 至少写一个');
+            if (Array.isArray(def.paths) && def.paths.some(path => typeof path === 'string' && !path.startsWith('/'))) {
+                c.fail('paths 里的路径必须以 / 开头');
+            }
+            if (def.exact && def.paths === undefined) c.warn('exact 只对 paths 有效');
+            const label = def.label || pages.find(page => page.id === id)?.label;
+            if (!label) c.warn('没有 label，也不在 pages 里，界面上将直接显示 id');
+            if (c.failed) continue;
+            routes[id] = { id, label: label || id, paths: def.paths, exact: def.exact, pathIncludes: def.pathIncludes };
+        }
+        return routes;
+    }
+
+    /**
+     * 规则的作用域：
+     *   routeScope  进入匹配的部分 { only?: 路由[], except?: 路由[] }（仅 scope 写法产生）
+     *   info        给界面显示的 { declared, only: [{label, detail}], except: [...] }
+     *               scope 写法和旧的 paths / except 写法都会换算成 info。
+     */
+    function buildScope(site, raw, c) {
+        const info = { declared: false, only: [], except: [] };
+        let routeScope;
+
+        if (raw.scope === undefined) {
+            if (Array.isArray(raw.paths)) {
+                info.only.push(...raw.paths.map(path => ({
+                    label: raw.exact ? `${path}（精确）` : path,
+                    detail: raw.exact ? `路径完全等于 ${path}` : `路径以 ${path} 开头`,
+                })));
+            }
+            if (Array.isArray(raw.pathIncludes)) {
+                info.only.push(...raw.pathIncludes.map(part => ({ label: '含 ' + part, detail: `路径包含 ${part}` })));
+            }
+            if (Array.isArray(raw.except)) {
+                info.except.push(...raw.except.map(path => ({ label: path, detail: `路径以 ${path} 开头` })));
+            }
+            info.declared = info.only.length + info.except.length > 0;
+            return { routeScope, info };
+        }
+
+        const mixed = LEGACY_ROUTE_KEYS.filter(key => raw[key] !== undefined);
+        if (mixed.length) c.fail(`scope 不能与 ${mixed.join(' / ')} 混用，二选一`);
+
+        const scope = raw.scope;
+        if (scope === 'all') {
+            info.declared = true;
+        } else if (!isPlainObject(scope)) {
+            c.fail("scope 只能是 'all'、{ only: [...] } 或 { except: [...] }");
+        } else {
+            checkKeys(scope, SCOPE_KEYS, c);
+            const modes = ['only', 'except'].filter(mode => scope[mode] !== undefined);
+            if (modes.length !== 1) {
+                c.fail('scope 必须且只能写 only（白名单）或 except（黑名单）其中之一');
+            } else {
+                const mode = modes[0];
+                if (!isStringList(scope[mode])) {
+                    c.fail(`scope.${mode} 必须是非空的路由 id 数组`);
+                } else {
+                    const defs = [];
+                    for (const id of scope[mode]) {
+                        if (site.routes[id]) defs.push(site.routes[id]);
+                        else c.fail(`scope.${mode} 引用了未定义的路由 "${id}"（先在站点的 routes 里定义）`);
+                    }
+                    if (defs.length === scope[mode].length) {
+                        routeScope = { [mode]: defs };
+                        info.declared = true;
+                        info[mode] = defs.map(def => ({ label: def.label, detail: describeRoute(def) }));
+                    }
+                }
+            }
+        }
+        return { routeScope, info };
+    }
+
     /** 原始规则 → 运行时规则。数据有明显错误时返回 null（只丢这一条，不影响其他）。 */
     function buildRule(site, feature, raw) {
-        const where = `${site.id}/${feature}/${raw.sel}`;
+        const where = `${site.id}/${feature}/${isPlainObject(raw) && raw.sel ? raw.sel : '?'}`;
+        const c = makeChecker(where);
+        if (!isPlainObject(raw)) { c.fail('规则必须是对象'); return null; }
+
+        checkKeys(raw, RULE_KEYS, c);
+        for (const [key, type] of Object.entries(RULE_TYPES)) {
+            if (raw[key] !== undefined && typeof raw[key] !== type) c.fail(`${key} 必须是 ${type}`);
+        }
+        for (const key of RULE_LISTS) {
+            if (raw[key] !== undefined && !isStringList(raw[key])) c.fail(`${key} 必须是非空的字符串数组`);
+        }
+
         const kind = raw.script ? 'script' : raw.note ? 'note' : 'css';
 
-        if (!raw.sel) { warn('规则缺少 sel，已忽略：' + where); return null; }
-        if (kind === 'css' && feature === 'style' && !raw.css) {
-            warn('style 规则缺少 css，已忽略：' + where); return null;
+        if (!raw.sel) c.fail('缺少 sel');
+        if (kind === 'css' && feature === 'style') {
+            if (!isPlainObject(raw.css) || !Object.keys(raw.css).length) {
+                c.fail('style 规则缺少 css（应为非空对象）');
+            } else {
+                for (const [prop, value] of Object.entries(raw.css)) {
+                    if (typeof value !== 'string' && typeof value !== 'number') c.fail(`css["${prop}"] 的值必须是字符串`);
+                }
+            }
         }
+        if (kind === 'css' && feature === 'block' && raw.css !== undefined) c.warn('block 规则不需要 css，已忽略');
+        if (raw.script && raw.note) c.warn('同时写了 script 和 note，按 script 处理');
+        if (kind === 'script' && (!raw.id || !raw.title)) c.fail('script 规则必须同时写 id 和 title');
+        if (raw.exact && raw.paths === undefined) c.warn('exact 只对 paths 有效');
+        for (const key of ['paths', 'except']) {
+            if (Array.isArray(raw[key]) && raw[key].some(path => typeof path === 'string' && !path.startsWith('/'))) {
+                c.warn(`${key} 里的路径应以 / 开头，否则永远匹配不到`);
+            }
+        }
+        if (Array.isArray(raw.hosts)) {
+            for (const ruleHost of raw.hosts) {
+                if (typeof ruleHost === 'string' && !site.hosts.some(domain => hostMatches(ruleHost, domain))) {
+                    c.warn(`hosts "${ruleHost}" 不属于本站点的 hosts，这条规则不会生效`);
+                }
+            }
+        }
+
+        const { routeScope, info } = buildScope(site, raw, c);
+        if (c.failed) return null;
 
         const page = raw.page || site.defaultPage;
         const pageLabel = site.pages.find(p => p.id === page)?.label;
@@ -903,6 +1128,7 @@
             what: raw.what ?? DEFAULT_WHAT[feature],
             pos: raw.pos || '',
             page,
+            isGlobal: page === GLOBAL_PAGE,
             css: raw.css,
             script: raw.script,
             media: raw.media,
@@ -912,12 +1138,31 @@
                 exact: raw.exact,
                 pathIncludes: raw.pathIncludes,
                 except: raw.except,
+                scope: routeScope,
             },
+            scopeInfo: info,
             defaultOn: kind !== 'note' && !raw.off,
         };
     }
 
     function buildSite(raw) {
+        if (!isPlainObject(raw)) { report(true, '(站点)', '站点必须是对象'); return null; }
+
+        const c = makeChecker(typeof raw.id === 'string' && raw.id ? raw.id : '(站点)');
+        checkKeys(raw, SITE_KEYS, c);
+        if (typeof raw.id !== 'string' || !raw.id) c.fail('缺少 id');
+        if (typeof raw.name !== 'string' || !raw.name) c.fail('缺少 name');
+        if (!isStringList(raw.hosts)) c.fail('hosts 必须是非空的字符串数组');
+        if (raw.legacyIds !== undefined && !isStringList(raw.legacyIds)) c.fail('legacyIds 必须是非空的字符串数组');
+        if (raw.pages !== undefined) {
+            if (!isPlainObject(raw.pages) || !Object.keys(raw.pages).length) c.fail('pages 必须是非空对象');
+            else if (Object.values(raw.pages).some(label => typeof label !== 'string' || !label)) c.fail('pages 的值（页签名）必须是非空字符串');
+        }
+        for (const { key } of FEATURES) {
+            if (raw[key] !== undefined && !Array.isArray(raw[key])) c.fail(`${key} 必须是数组`);
+        }
+        if (c.failed) return null;
+
         const pages = Object.entries(raw.pages || FALLBACK_PAGES).map(([id, label]) => ({ id, label }));
         const contentPages = pages.filter(page => page.id !== GLOBAL_PAGE);
 
@@ -927,6 +1172,7 @@
             hosts: raw.hosts,
             legacyIds: raw.legacyIds || [],
             pages,
+            routes: buildRoutes(raw, pages),
             // 有多个内容页 → 未指定 page 的规则视为「全站」；只有一页 → 就是那一页
             defaultPage: contentPages.length > 1 ? GLOBAL_PAGE : (contentPages[0]?.id ?? GLOBAL_PAGE),
             rules: {},
@@ -940,17 +1186,46 @@
                 .filter(Boolean);
             for (const rule of site.rules[key]) {
                 const where = `${site.id}/${key}/${rule.sel}`;
-                if (seen.has(rule.id)) warn('规则 id 重复（两条规则的开关会互相影响）：' + where);
+                if (seen.has(rule.id)) report(false, where, '规则 id 重复（两条规则的开关会互相影响，请手写不同的 id）');
                 seen.add(rule.id);
-                if (!pageIds.has(rule.page)) warn(`page "${rule.page}" 不在该站点的 pages 里，界面上看不到：${where}`);
+                if (!pageIds.has(rule.page)) report(false, where, `page "${rule.page}" 不在该站点的 pages 里，界面上看不到`);
             }
         }
         return site;
     }
 
-    const sites = SITES.map(buildSite);
+    const sites = [];
+    for (const rawSite of SITES) {
+        const site = buildSite(rawSite);
+        if (!site) continue;
+        if (sites.some(other => other.id === site.id)) {
+            report(true, site.id, '站点 id 重复，已忽略后一个（开关的存储 key 会冲突）');
+            continue;
+        }
+        sites.push(site);
+    }
     const host = location.hostname.toLowerCase();
     const currentSite = sites.find(site => site.hosts.some(domain => hostMatches(host, domain)));
+
+    /** 把校验结果汇总到控制台（默认折叠）。设置面板顶栏另有数量提示。 */
+    function printLintReport() {
+        const unscoped = sites.flatMap(site => FEATURES.flatMap(({ key }) =>
+            site.rules[key]
+                .filter(rule => rule.isGlobal && !rule.scopeInfo.declared)
+                .map(rule => `${site.name} · ${rule.sel}`)));
+        if (!issues.length && !unscoped.length) return;
+
+        const errors = issues.filter(issue => issue.fatal).length;
+        console.groupCollapsed(`[beautify] 规则检查：${errors} 项错误（对应规则已丢弃）、${issues.length - errors} 项提示、${unscoped.length} 条全站规则未声明作用域`);
+        for (const issue of issues) {
+            console[issue.fatal ? 'error' : 'warn'](`${issue.fatal ? '[错误]' : '[提示]'} ${issue.where}：${issue.message}`);
+        }
+        if (unscoped.length) {
+            console.info("全站规则未声明作用域（确认全站都生效就写 scope: 'all'）：\n" + unscoped.join('\n'));
+        }
+        console.groupEnd();
+    }
+    printLintReport();
 
     /* ╔══════════════════════════════════════════════════════════════╗
      * ║  第 3 层　存储：开关状态                                       ║
@@ -1388,6 +1663,7 @@
     /** 在当前网站上启动：套用规则，并在开关 / 路由变化时重新套用。 */
     function startRuntime(site) {
         const scripts = createScriptRunner(site);
+        const routeListeners = new Set();   // 设置面板订阅路由变化，用来重新检测规则状态
         let path = location.pathname;
 
         const isSwitchedOn = rule =>
@@ -1412,11 +1688,84 @@
             if (location.pathname === path) return;
             path = location.pathname;
             refresh();   // 避免 /home 的规则残留到帖子页等其他路由
+            routeListeners.forEach(listener => listener());
         });
         refresh();
 
-        return { site, refresh };
+        return {
+            site,
+            refresh,
+            /** 路径变化（刷新之后）时调用 listener；返回取消订阅的函数。 */
+            subscribe(listener) {
+                routeListeners.add(listener);
+                return () => routeListeners.delete(listener);
+            },
+        };
     }
+
+    // ── 4.4 RuleProbe：检测规则在「当前页」是否生效（只读，不改任何规则）──────
+    //
+    // 按顺序判断，命中第一个即为该规则的状态：
+    //   note 仅展示 → off 已关闭（站点 / 美化·屏蔽总开关 / 单条）→ host 域名不符
+    //   → route 路径不符（含 scope / paths / except）→ script 脚本规则（只判到这里，
+    //   无法检测元素）→ media 媒体查询不符 → badsel 选择器无效
+    //   → nohit 开关与路径都满足但页面上没有匹配元素（单页规则失效的信号）
+    //   → active 生效（附命中元素数）。
+    // 注意：单页应用的元素可能晚于路由出现，刚切换页面时「未命中」可能是暂时的。
+
+    const RuleProbe = (() => {
+        const STATES = {
+            active: { label: '生效', tone: 'ok', bucket: 'ok' },
+            script: { label: '脚本运行', tone: 'ok', bucket: 'ok' },
+            nohit: { label: '未命中', tone: 'warn', bucket: 'nohit' },
+            badsel: { label: '选择器无效', tone: 'bad', bucket: 'nohit' },
+            media: { label: '媒体不符', tone: 'mute', bucket: 'mismatch' },
+            route: { label: '路径不符', tone: 'mute', bucket: 'mismatch' },
+            host: { label: '域名不符', tone: 'mute', bucket: 'mismatch' },
+            off: { label: '已关闭', tone: 'off', bucket: 'off' },
+            note: { label: '仅展示', tone: 'mute', bucket: null },
+        };
+
+        function offReason(site, rule) {
+            if (!Store.siteEnabled(site)) return '站点总开关已关闭';
+            if (!Store.featureEnabled(site, rule.feature)) {
+                return `「${FEATURES.find(feature => feature.key === rule.feature).label}」总开关已关闭`;
+            }
+            if (!Store.ruleEnabled(site, rule)) return '这条规则的开关已关闭';
+            return '';
+        }
+
+        /** 当前页面上，这条规则的状态：{ state, detail, hits? }。 */
+        function evaluate(site, rule) {
+            const path = location.pathname;
+            if (rule.kind === 'note') return { state: 'note', detail: '仅展示，不生效' };
+
+            const off = offReason(site, rule);
+            if (off) return { state: 'off', detail: off };
+            if (!matchesHost(rule.route, host)) return { state: 'host', detail: `当前域名 ${host} 不在规则的 hosts 内` };
+            if (!matchesRoute(rule.route, host, path)) return { state: 'route', detail: `当前路径 ${path} 不在规则的作用域内` };
+            if (rule.kind === 'script') return { state: 'script', detail: '脚本规则：只能检测开关与路径，无法检测页面元素' };
+            if (rule.media && !window.matchMedia(rule.media).matches) {
+                return { state: 'media', detail: `当前窗口不满足媒体查询 ${rule.media}` };
+            }
+
+            let hits;
+            try {
+                hits = document.querySelectorAll(rule.sel).length;
+            } catch (error) {
+                return { state: 'badsel', detail: '浏览器无法解析这个选择器' };
+            }
+            return hits
+                ? { state: 'active', hits, detail: `选择器命中 ${hits} 个元素` }
+                : { state: 'nohit', hits: 0, detail: '开关和路径都满足，但页面上没有匹配的元素：可能还没加载出来，也可能选择器已失效' };
+        }
+
+        /** 站点里已定义的路由中，哪些匹配当前路径。 */
+        const currentRoutes = site =>
+            Object.values(site.routes).filter(def => matchesPositive(def, location.pathname));
+
+        return { STATES, evaluate, currentRoutes };
+    })();
 
     /* ╔══════════════════════════════════════════════════════════════╗
      * ║  第 5 层　界面：设置面板                                        ║
@@ -1508,6 +1857,21 @@ button,input{font:inherit;}
 .rule-position-text{margin-left:auto;color:#7a8698;font-size:11px;line-height:1.45;text-align:right;}
 .pending-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;background:#fff2d6;color:#95600c;font-size:10px;font-weight:700;vertical-align:1px;}
 .scope-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;background:#fde9e7;color:#a33a2f;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:10px;font-weight:700;vertical-align:1px;}
+.scope-only{background:#e6f0ff;color:#245bb5;}
+.scope-all{background:#eef1f5;color:#5d6b80;}
+.scope-undeclared{background:#fff2d6;color:#95600c;}
+.rule-status{flex:0 0 auto;align-self:flex-start;margin-top:1px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap;cursor:default;}
+.tone-ok{background:#e3f5e9;color:#1d7a43;}
+.tone-warn{background:#fff2d6;color:#95600c;}
+.tone-bad{background:#fde9e7;color:#a33a2f;}
+.tone-mute{background:#eef1f5;color:#6b778a;}
+.tone-off{background:#e6e8ec;color:#8a94a4;}
+.probe-bar{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:9px 22px;background:#fbfcfe;border-bottom:1px solid #e4e8ef;color:#536176;font-size:12px;}
+.probe-path{color:#172235;font-weight:800;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;}
+.probe-chip{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;cursor:default;}
+.probe-button{margin-left:auto;padding:4px 11px;border:1px solid #d5dbe6;border-radius:7px;background:#fff;color:#34445d;font-size:12px;cursor:pointer;}
+.probe-button:hover{background:#f4f6fa;}
+.lint-label{padding:4px 8px;border:1px solid #f0d9a0;border-radius:7px;background:#fff8e6;color:#95600c;font-size:11px;font-weight:750;white-space:nowrap;cursor:default;}
 .rule-toggle{flex:0 0 auto;width:18px;height:18px;accent-color:#2868cf;cursor:pointer;}
 .empty{padding:22px 0;color:#a0a9b6;font-size:13px;}
 .master-off-style .rule-style,.master-off-block .rule-block{opacity:.45;}
@@ -1518,6 +1882,7 @@ button,input{font:inherit;}
     .pagebar{min-height:48px;padding:0 10px;gap:4px;}
     .page-tab{padding:8px 11px;font-size:12px;}
     .save-hint{display:none;}
+    .probe-bar{padding:8px 12px;}
     .version-label{font-size:10px;padding:3px 6px;}
     .content{grid-template-columns:116px minmax(0,1fr);}
     .sidebar{padding:18px 7px;}
@@ -1574,6 +1939,42 @@ button,input{font:inherit;}
     const countTreeRules = node =>
         node.rules.length + [...node.children.values()].reduce((sum, child) => sum + countTreeRules(child), 0);
 
+    /**
+     * 规则的作用域徽标：白名单显示生效页面，黑名单显示失效页面。
+     * 全站规则没细分显示「全站 · 未细分」；页面规则没写作用域就不显示。
+     */
+    function buildScopeBadge(rule) {
+        const { declared, only, except } = rule.scopeInfo;
+        const names = items => items.map(item => item.label).join('、');
+        const details = items => items
+            .map(item => (item.label === item.detail ? item.label : `${item.label}：${item.detail}`))
+            .join('\n');
+
+        let text, tone, title;
+        if (only.length) {
+            text = '白名单 · 仅 ' + names(only) + (except.length ? ' · 排除 ' + names(except) : '');
+            tone = 'only';
+            title = '只在这些页面生效：\n' + details(only) + (except.length ? '\n其中不生效：\n' + details(except) : '');
+        } else if (except.length) {
+            text = '黑名单 · 不含 ' + names(except);
+            tone = 'except';
+            title = '这些页面不生效，其余页面都生效：\n' + details(except);
+        } else if (declared) {
+            text = '全站';
+            tone = 'all';
+            title = '已确认：站点所有页面都生效';
+        } else if (rule.isGlobal) {
+            text = '全站 · 未细分';
+            tone = 'undeclared';
+            title = "还没声明作用域，目前等同于所有页面。确认全站就写 scope: 'all'，要细分就写 scope 或 paths / except。";
+        } else {
+            return null;
+        }
+        const badge = el('span', 'scope-badge scope-' + tone, text);
+        badge.title = title;
+        return badge;
+    }
+
     // ---- 面板 ----
 
     /**
@@ -1581,6 +1982,7 @@ button,input{font:inherit;}
      * @param {object[]} ctx.sites        全部站点（模型）
      * @param {object}   ctx.currentSite  当前网页所属站点（可能为 undefined）
      * @param {Function} ctx.onSiteChange 某站点的开关被改动后调用（用于立即刷新当前页）
+     * @param {Function} ctx.onRoute      订阅当前页路径变化；返回取消订阅的函数
      */
     function openSettingsPanel(ctx) {
         if (panelHost && panelHost.isConnected) {
@@ -1592,6 +1994,9 @@ button,input{font:inherit;}
             site: ctx.currentSite || ctx.sites[0],
             pageBySite: new Map(),   // 记住每个站点上次停留的页签
         };
+        const statusCells = [];   // 当前页签里每条规则的状态徽标，检测时逐个刷新
+        let probeTimer = 0;
+        let unsubscribeRoute = null;
 
         // ── 骨架 ──
         const panelEl = el('div');
@@ -1610,12 +2015,18 @@ button,input{font:inherit;}
         closeButton.setAttribute('aria-label', '关闭设置');
         closeButton.addEventListener('click', closePanel);
 
+        const lintLabel = issues.length ? el('div', 'lint-label', '⚠ ' + issues.length) : null;
+        if (lintLabel) {
+            lintLabel.title = '规则数据检查发现问题（错误项对应的规则已被丢弃）：\n' +
+                issues.map(issue => `${issue.fatal ? '[错误]' : '[提示]'} ${issue.where}：${issue.message}`).join('\n');
+        }
+
         const topTitle = el('div', 'top-title');
         topTitle.append(el('div', 'eyebrow', 'BEAUTIFY SETTINGS'), currentName);
         const topbar = el('header', 'topbar');
         topbar.append(
             el('div', 'brand-mark', 'B'), topTitle, el('div', 'top-spacer'),
-            saveHint, el('div', 'version-label', 'v' + SCRIPT_VERSION), closeButton
+            saveHint, ...(lintLabel ? [lintLabel] : []), el('div', 'version-label', 'v' + SCRIPT_VERSION), closeButton
         );
 
         const siteList = el('nav', 'site-list');
@@ -1625,11 +2036,12 @@ button,input{font:inherit;}
 
         const pagebar = el('nav', 'pagebar');
         pagebar.setAttribute('aria-label', '页面类型');
+        const probeBar = el('div', 'probe-bar');
         const mainInner = el('div', 'main-inner');
         const main = el('main', 'main');
         main.append(mainInner);
         const rightPanel = el('section', 'right-panel');
-        rightPanel.append(pagebar, main);
+        rightPanel.append(pagebar, probeBar, main);
 
         const content = el('div', 'content');
         content.append(sidebar, rightPanel);
@@ -1640,6 +2052,8 @@ button,input{font:inherit;}
         // ── 行为 ──
         function closePanel() {
             window.removeEventListener('keydown', onKeyDown);
+            clearTimeout(probeTimer);
+            if (unsubscribeRoute) unsubscribeRoute();
             if (panelEl.parentNode) panelEl.parentNode.removeChild(panelEl);
             if (panelHost === panelEl) panelHost = null;
         }
@@ -1658,7 +2072,58 @@ button,input{font:inherit;}
         const afterChange = site => {
             if (ctx.currentSite?.id === site.id) ctx.onSiteChange(site);
             updateSavedHint(site);
+            refreshProbe();
         };
+
+        // ── 检测：规则在当前页是否生效 ──
+        function paintStatus({ pill }, result) {
+            const meta = RuleProbe.STATES[result.state];
+            pill.className = 'rule-status tone-' + meta.tone;
+            pill.textContent = result.state === 'active' ? `${meta.label} · ${result.hits}` : meta.label;
+            pill.title = result.detail;
+        }
+
+        function refreshProbe() {
+            const site = state.site;
+            probeBar.replaceChildren();
+            if (ctx.currentSite?.id !== site.id) {
+                probeBar.append(el('span', '', `当前网页不属于「${site.name}」，规则是否生效只能在该网站的页面上查看。`));
+                return;
+            }
+
+            const results = new Map();
+            const tally = { ok: 0, nohit: 0, mismatch: 0, off: 0 };
+            for (const { key } of FEATURES) {
+                for (const rule of site.rules[key]) {
+                    const result = RuleProbe.evaluate(site, rule);
+                    results.set(rule, result);
+                    const bucket = RuleProbe.STATES[result.state].bucket;
+                    if (bucket) tally[bucket]++;
+                }
+            }
+            for (const cell of statusCells) paintStatus(cell, results.get(cell.rule));
+
+            const routeNames = RuleProbe.currentRoutes(site).map(def => def.label);
+            probeBar.append(el('span', '', '当前页面'), el('span', 'probe-path', location.pathname));
+            if (Object.keys(site.routes).length) {
+                probeBar.append(el('span', '', routeNames.length ? '· ' + routeNames.join('、') : '· 未匹配任何已定义的路由'));
+            }
+            const chips = [
+                ['生效', 'ok', tally.ok, '开关打开、路径符合，且（美化 / 屏蔽）选择器命中了元素；脚本规则只判开关与路径'],
+                ['未命中', 'warn', tally.nohit, '开关打开、路径符合，但页面上找不到元素或选择器无效：单页规则可能已失效（页面刚切换时可能是暂时的）'],
+                ['不符', 'mute', tally.mismatch, '域名、路径（含作用域）或媒体查询不符合当前页面，本页不生效'],
+                ['已关闭', 'off', tally.off, '被站点 / 总开关 / 单条开关关闭'],
+            ];
+            for (const [label, tone, count, title] of chips) {
+                const chip = el('span', 'probe-chip tone-' + tone, `${label} ${count}`);
+                chip.title = title;
+                probeBar.append(chip);
+            }
+            const button = el('button', 'probe-button', '重新检测');
+            button.type = 'button';
+            button.addEventListener('click', refreshProbe);
+            probeBar.append(button);
+        }
 
         const rulesOnPage = (site, pageId) => Object.fromEntries(
             FEATURES.map(({ key }) => [key, site.rules[key].filter(rule => rule.page === pageId)])
@@ -1671,13 +2136,10 @@ button,input{font:inherit;}
             const row = el('div', 'rule-row rule-' + rule.feature);
             const details = el('div', 'rule-details');
 
-            // 第一行：元素标识符（有排除路径的规则在旁边标出，避免误杀时一眼可见）
+            // 第一行：元素标识符 + 作用域徽标（白名单显示生效页面，黑名单显示失效页面）
             const selectorLine = el('div', 'rule-selector', rule.sel);
-            if (rule.route.except?.length) {
-                const badge = el('span', 'scope-badge', '排除 ' + rule.route.except.join('、'));
-                badge.title = '这些路径下不生效';
-                selectorLine.append(badge);
-            }
+            const scopeBadge = buildScopeBadge(rule);
+            if (scopeBadge) selectorLine.append(scopeBadge);
             details.append(selectorLine);
 
             // 第二行：人话描述，同一行右侧是方位词
@@ -1712,7 +2174,13 @@ button,input{font:inherit;}
                 afterChange(site);
             });
 
-            row.append(info, checkbox);
+            row.append(info);
+            if (ctx.currentSite?.id === site.id) {   // 只有当前网页所属的站点才能检测
+                const pill = el('span', 'rule-status');
+                statusCells.push({ pill, rule });
+                row.append(pill);
+            }
+            row.append(checkbox);
             return row;
         }
 
@@ -1766,6 +2234,7 @@ button,input{font:inherit;}
         function renderPage(site, pageId) {
             state.pageBySite.set(site.id, pageId);
             mainInner.replaceChildren();
+            statusCells.length = 0;
 
             const page = site.pages.find(p => p.id === pageId);
             const onPage = rulesOnPage(site, pageId);
@@ -1778,6 +2247,7 @@ button,input{font:inherit;}
                 groups.append(el('div', 'empty', '这个页面暂时没有美化或屏蔽规则。'));
             }
             mainInner.append(groups);
+            refreshProbe();
 
             for (const button of pagebar.querySelectorAll('.page-tab')) {
                 const active = button.dataset.pageId === pageId;
@@ -1850,6 +2320,12 @@ button,input{font:inherit;}
         for (const site of ctx.sites) siteList.append(renderSiteRow(site));
 
         renderSite(state.site);
+        // 单页应用切换路由后：立即重测一次，等页面渲染后再测一次
+        unsubscribeRoute = ctx.onRoute?.(() => {
+            refreshProbe();
+            clearTimeout(probeTimer);
+            probeTimer = setTimeout(refreshProbe, 600);
+        }) || null;
         window.addEventListener('keydown', onKeyDown);
         (document.body || document.documentElement).appendChild(panelEl);
         closeButton.focus();
@@ -1866,6 +2342,7 @@ button,input{font:inherit;}
         sites,
         currentSite,
         onSiteChange: site => { if (runtime?.site === site) runtime.refresh(); },
+        onRoute: listener => runtime?.subscribe(listener),
     }));
 
     if (currentSite) runtime = startRuntime(currentSite);
