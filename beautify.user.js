@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         beautify
 // @namespace    http://tampermonkey.net/
-// @version      8.2.0
+// @version      8.3.0
 // @description  独立控制指定网站的页面美化与元素屏蔽
 // @match        *://tieba.baidu.com/*
 // @match        *://*.tieba.baidu.com/*
@@ -15,8 +15,12 @@
 // @match        *://*.ngabbs.com/*
 // @match        *://yun.123pan.cn/*
 // @match        *://*.yun.123pan.cn/*
+// @match        *://share.123pan.cn/*
+// @match        *://*.share.123pan.cn/*
 // @match        *://www.zhihu.com/*
 // @match        *://*.www.zhihu.com/*
+// @match        *://zhuanlan.zhihu.com/*
+// @match        *://*.zhuanlan.zhihu.com/*
 // @match        *://bilibili.com/*
 // @match        *://*.bilibili.com/*
 // @match        *://x.com/*
@@ -41,8 +45,8 @@
 // @match        *://*.linux.do/*
 // @match        *://www.nodeseek.com/*
 // @match        *://*.www.nodeseek.com/*
-// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.2.0
-// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.2.0
+// @updateURL    https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.3.0
+// @downloadURL  https://raw.githubusercontent.com/hacempo/misc/master/beautify.user.js?v=8.3.0
 // @run-at       document-start
 // @noframes
 // @grant        GM_registerMenuCommand
@@ -58,7 +62,8 @@
  *
  *  文件分层（自上而下，下层只依赖上层）：
  *
- *    第 1 层  数据     SITES：站点、页面、全部规则。新增/调整规则只改这里。
+ *    第 1 层  数据     SITES：站点、页面、页面地址（routes）、全部规则；GROUPS：左栏分组。
+ *                      新增/调整规则只改这里。
  *    第 2 层  模型     把数据规整成运行时对象（规则 ID、默认页签、路径匹配、作用域），
  *                      并对数据做统一校验（见下方「规则编写契约」）。
  *    第 3 层  存储     开关状态的读写与跨标签页同步（含旧版数据兼容）。
@@ -71,21 +76,25 @@
  *  想加一条规则？只需在第 1 层对应站点的 style / block 数组里加一行。
  *
  *  ── 规则编写契约（给增删规则的 AI / 人，加载时由第 2 层强制校验）──────
- *   1. 只改第 1 层的 SITES，不改第 2 层及以后的任何代码。
+ *   1. 只改第 1 层的 SITES / GROUPS，不改第 2 层及以后的任何代码。
  *   2. 只能用下方「规则字段」里列出的字段名。字段名拼错 / 未知、类型不对、
- *      引用了不存在的 route、script 规则缺 id 或 title 等，该条规则会被丢弃
+ *      引用了不存在的路由、script 规则缺 id 或 title 等，该条规则会被丢弃
  *      （不会悄悄变成全站生效），并在控制台和设置面板顶栏（⚠ 数字）提示。
- *   3. style 数组的顺序 = CSS 层叠顺序：新规则追加在合适位置，不得重排已有规则。
- *   4. 自动 id 由 sel / hosts / paths / except / pathIncludes / media / css / off
+ *   3. 每条规则属于且只属于一个页面：page 要么是 global（全站），要么是站点 pages 里的页面。
+ *      站点有 routes 时，page 与路由同名 = 这条规则只在那个页面生效，a 页面的规则不会在 b 页面生效。
+ *      每个内容页都必须有同名路由（缺了会提示）；新增页面时先写 routes，再写规则。
+ *   4. 全站规则（page: 'global'）默认所有页面生效；只在部分页面生效就写 scope（白 / 黑名单）。
+ *      不要为了「全站」去掉页面的 routes，也不要把页面规则写成 global 来绕过约束。
+ *   5. style 数组的顺序 = CSS 层叠顺序：新规则追加在合适位置，不得重排已有规则。
+ *   6. 自动 id 由 sel / hosts / paths / except / pathIncludes / media / css / off
  *      算出，改动其中任何一项都会让用户保存的开关恢复默认；要保留开关状态，
- *      就先手写 id（值取改动前的自动 id）。at / what / pos / page / exact / scope
- *      不参与自动 id。已发布的手写 id、legacyIds 一律不得改动。
- *   5. 全站规则（page 为 global，或站点有多个内容页时省略 page）必须声明作用域：
- *      写 scope，或写 paths / except。
- *      确认全站都生效就写 scope: 'all'。未声明的会显示「全站 · 未细分」并在控制台汇总。
- *   6. 选择器相同、只有 scope 不同的两条规则，必须手写不同的 id，否则开关会互相影响。
- *   7. 新增站点：同时在文件头加 @match（*://域名/* 与 *://*.域名/*），
- *      保持与 hosts 一致；每次修改递增 @version，并同步 @updateURL / @downloadURL 的 ?v=。
+ *      就先手写 id（值取改动前的自动 id）。at / what / pos / page / exact / scope / routes
+ *      不参与自动 id，所以调整页面归属和作用域不会丢开关。
+ *      已发布的手写 id、legacyIds 不得改动。
+ *   7. 选择器相同、只有 scope（或 page）不同的两条规则，必须手写不同的 id，否则开关会互相影响。
+ *   8. 新增站点：写进 SITES，同时写进 GROUPS 的某个分组；在文件头加 @match
+ *      （*://域名/* 与 *://*.域名/*），保持与 hosts 一致；每次修改递增 @version，
+ *      并同步 @updateURL / @downloadURL 的 ?v=。
  * ════════════════════════════════════════════════════════════════════
  */
 
@@ -112,8 +121,8 @@
      *                 显示在描述同一行的右侧。可省略。
      *   page          所属页签 id（见站点的 pages）。省略时：
      *                 站点有多个内容页 → 归入「全站」页；只有一个 → 归入那一页。
-     *                 「全站」页放对所有（或大部分）页面生效的规则；
-     *                 带 except 的规则会在界面上标出「排除 …」。
+     *                 「全站」页放对所有（或大部分）页面生效的规则。
+     *                 站点定义了 routes 时，page 与路由同名的规则自动只在该页面生效。
      *   css           仅 style：要覆盖的声明，如 { 'max-width': 'none' }。
      *
      *   ── 生效条件（全部可省略；省略 = 该站点所有页面都生效）──
@@ -126,20 +135,26 @@
      *   off           true = 默认关闭（用户可在设置里打开）。
      *   （paths 与 pathIncludes 同时出现时，满足其一即生效。）
      *
-     *   ── 作用域（给页面起名，再用名字划定规则在哪些页面生效）──
-     *   routes   【站点级，可选】站点内的页面路由，供规则的 scope 引用：
+     *   ── 页面地址与作用域 ──
+     *   routes   【站点级】页面地址。键 = 页面 id（与 pages 同名），值写一条正则 match：
      *              routes: {
-     *                  home:   { paths: ['/'], exact: true },
-     *                  search: { paths: ['/search'] },
-     *                  people: { label: '用户', paths: ['/people'] },
+     *                  home:     { match: /^www\.zhihu\.com\/(?:follow)?\/?(?:\?|$)/ },
+     *                  question: { match: /^www\.zhihu\.com\/question\// },
+     *                  zhuanlan: { match: /^zhuanlan\.zhihu\.com\// },   // 子站
+     *                  people:   { label: '用户', match: /^www\.zhihu\.com\/people\// },
      *              }
-     *            每项可写 label、paths（前缀匹配）、exact、pathIncludes，
-     *            paths / pathIncludes 至少写一个；label 省略时取 pages 里同 id 的名称。
-     *   scope    【规则级，可选】只有三种写法：
-     *              scope: 'all'                    已确认：站点所有页面都生效（全站）
-     *              scope: { only: ['home', ...] }  白名单：只在这些路由生效，界面显示生效页面
+     *            match 的测试串是「域名 + 路径 + 参数」（不含 # 之后），如
+     *            'www.zhihu.com/search?q=1'、'south-plus.net/simple/index.php?t123.html'，
+     *            一条正则可以限定 站点 / 子站 / 路径 / 参数 四个层级。
+     *            要求：以 ^ 开头锚定域名；不要带 g / y 标志；注意 . 要写成 \. 。
+     *            label 省略时取 pages 里同 id 的名称。也可用旧写法 paths / exact / pathIncludes
+     *            代替 match（二选一，不能混用）。
+     *   scope    【规则级，可选】在 page 的基础上细分页面，只有三种写法：
+     *              scope: 'all'                    明确声明：站点所有页面都生效
+     *              scope: { only: ['tea', ...] }   白名单：只在这些路由生效，界面显示生效页面
      *              scope: { except: ['search'] }   黑名单：这些路由不生效，界面显示失效页面
-     *            不能与 paths / exact / pathIncludes / except 混用；
+     *            scope 引用的是 routes 里的页面 id；不能与 paths / exact / pathIncludes / except 混用。
+     *            有 scope 时以 scope 为准，不再按 page 绑定。
      *            旧的 paths / except 写法仍然有效，界面上同样按白 / 黑名单显示。
      *
      *   ── 特殊规则 ──
@@ -169,6 +184,10 @@
             name: '百度贴吧',
             hosts: ['tieba.baidu.com'],
             pages: { global: '全站', home: '首页', thread: '帖子' },
+            routes: {
+                home: { match: /^tieba\.baidu\.com\/index\/tbwise\/feed/ },
+                thread: { match: /^tieba\.baidu\.com\/p\// },
+            },
 
             style: [
                 // ── 首页 ──
@@ -187,7 +206,7 @@
                 { sel: '.login', at: '底部', what: '登录提示', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.icon_tshows', at: '楼层 > 楼主', what: '等级', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.level-icon', at: '楼层', what: '等级', page: 'thread', hosts: ['tieba.baidu.com'] },
-                { sel: '.share-comment-agree', what: '分享、评论和赞同区域', page: 'global', hosts: ['tieba.baidu.com'] },
+                { sel: '.share-comment-agree', what: '分享、评论和赞同区域', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.desc-info', at: '楼主 > 信息', what: '楼主信息', page: 'thread', hosts: ['tieba.baidu.com'] },
                 { sel: '.comment-desc', at: '楼层 > 信息', what: '楼层信息', page: 'thread', hosts: ['tieba.baidu.com'] },
             ],
@@ -199,6 +218,10 @@
             hosts: ['115.com', '115vod.com'],
             legacyIds: ['115vod'],   // 旧版把 115vod 当独立站点，其开关数据迁移到这里
             pages: { global: '全站', cloud: '网盘', play: '播放' },
+            routes: {
+                cloud: { match: /^(?:[\w-]+\.)*115\.com\// },
+                play: { match: /^(?:[\w-]+\.)*115vod\.com\// },
+            },
 
             style: [],
 
@@ -225,12 +248,12 @@
             id: 'javdb',
             name: 'JAVDB',
             hosts: ['javdb.com'],
-            pages: { home: '首页' },
+            pages: { global: '全站' },
 
             style: [],
 
             block: [
-                // ── 首页 ──
+                // ── 全站 ──
                 { sel: '.app-banner', what: 'App 下载', hosts: ['javdb.com'] },
             ],
         },
@@ -240,6 +263,10 @@
             name: 'NGA 玩家社区',
             hosts: ['ngabbs.com'],
             pages: { global: '全站', home: '首页', detail: '帖子' },
+            routes: {
+                home: { match: /^ngabbs\.com\/thread\.php/ },
+                detail: { match: /^ngabbs\.com\/read\.php/ },
+            },
 
             style: [],
 
@@ -251,11 +278,9 @@
                 { sel: '#fast_post_c', at: '底部', what: '发帖', hosts: ['ngabbs.com'] },
                 { sel: '#b_nav', at: '底部', what: '导航栏', hosts: ['ngabbs.com'] },
                 { sel: '#footer', at: '底部', what: '页脚', hosts: ['ngabbs.com'] },
+                { sel: '.posterInfoLine', what: '发帖人、发帖时间及最后回复信息', hosts: ['ngabbs.com'] },
                 // ── 首页 ──
-                { sel: '.topicrow .c3', at: '信息流 > 信息', what: '发帖人和发帖时间', page: 'home', hosts: ['ngabbs.com'] },
-                { sel: '.topicrow .c4', at: '信息流 > 信息', what: '最后回复人和回复时间', page: 'home', hosts: ['ngabbs.com'] },
                 { sel: '#toptopics', what: '公告、热门话题', page: 'home', hosts: ['ngabbs.com'] },
-                { sel: '.posterInfoLine', what: '发帖人、发帖时间及最后回复信息', page: 'home', hosts: ['ngabbs.com'] },
                 // ── 帖子 ──
                 { sel: '.c1', at: '楼层 > 信息列', what: '信息列', page: 'detail', hosts: ['ngabbs.com'] },
                 { sel: '.cell', what: '单元格', page: 'detail', hosts: ['ngabbs.com'] },
@@ -265,31 +290,41 @@
         {
             id: '123pan',
             name: '123 云盘',
-            hosts: ['yun.123pan.cn'],
-            pages: { cloud: '网盘' },
+            hosts: ['yun.123pan.cn', 'share.123pan.cn'],
+            pages: { global: '全站', cloud: '网盘', share: '分享' },
+            routes: {
+                cloud: { match: /^yun\.123pan\.cn\// },
+                share: { match: /^(?:[\w-]+\.)*share\.123pan\.cn\// },
+            },
 
             style: [],
 
             block: [
                 // ── 网盘 ──
-                { sel: '.notice-box', at: '底部', what: '公告', pos: '右侧', hosts: ['yun.123pan.cn'] },
-                { sel: '.entry_p0tlq', at: '底部', what: '推广', pos: '右侧', hosts: ['yun.123pan.cn'] },
-                { sel: '.mfy-main-layout__head', at: '顶部', what: '顶部', hosts: ['yun.123pan.cn'] },
-                { sel: 'aside', what: '左栏', hosts: ['yun.123pan.cn'] },
-                { sel: '.withSideMenuLayoutSider_ELJ6a', at: '主区', what: '左栏', hosts: ['yun.123pan.cn'] },
+                { sel: '.notice-box', at: '底部', what: '公告', pos: '右侧', page: 'cloud', hosts: ['yun.123pan.cn'] },
+                { sel: '.entry_p0tlq', at: '底部', what: '推广', pos: '右侧', page: 'cloud', hosts: ['yun.123pan.cn'] },
+                { sel: '.mfy-main-layout__head', at: '顶部', what: '顶部', page: 'cloud', hosts: ['yun.123pan.cn'] },
+                { sel: 'aside', what: '左栏', page: 'cloud', hosts: ['yun.123pan.cn'] },
+                { sel: '.withSideMenuLayoutSider_ELJ6a', at: '主区', what: '左栏', page: 'cloud', hosts: ['yun.123pan.cn'] },
+                // ── 分享 ──
+                { sel: '.web-code-card-adv', at: '右上方', what: '广告', page: 'share' },
+                { sel: '.footer-area', at: '底部', what: '页脚', page: 'share' },
+                { sel: '.web-reward-btn', what: '打赏', page: 'share' },
+                { sel: ':has(> * > .client-download-btn)', what: '客户端下载', pos: '.client-download-btn 的爷爷元素', page: 'share' },
+                { sel: 'header', at: '顶部', what: '顶栏', page: 'share' },
             ],
         },
         // ════════════ 知乎（www.zhihu.com）════════════
         {
             id: 'zhihu',
             name: '知乎',
-            hosts: ['www.zhihu.com'],
-            pages: { global: '全站', home: '首页', question: '回答', search: '搜索' },
+            hosts: ['www.zhihu.com', 'zhuanlan.zhihu.com'],
+            pages: { global: '全站', home: '首页', question: '回答', search: '搜索', zhuanlan: '专栏' },
             routes: {
-                home: { paths: ['/'], exact: true },
-                question: { paths: ['/question'] },
-                search: { paths: ['/search'] },
-                people: { label: '用户', paths: ['/people'] },
+                home: { match: /^www\.zhihu\.com\/(?:follow)?\/?(?:\?|$)/ },   // 首页 与 关注页（两页合并）
+                question: { match: /^www\.zhihu\.com\/question\// },
+                search: { match: /^www\.zhihu\.com\/search/ },
+                zhuanlan: { match: /^zhuanlan\.zhihu\.com\// },   // 子站
             },
 
             style: [
@@ -338,40 +373,45 @@
                 // ── 全站 ──
                 {
                     sel: 'div:has(> header.AppHeader)',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '让顶部导航栏与页面内容左右对齐，避免横向溢出。',
                     css: { width: 'var(--beautify-content-width)', 'max-width': 'none', 'box-sizing': 'border-box' },
                 },
-                { sel: 'header.AppHeader', at: '顶栏', what: '让顶部导航栏铺满可用宽度。', css: { ...FILL, ...NO_SIDE_MARGIN } },
-                { sel: 'header.AppHeader > div', at: '顶栏', what: '让顶部导航栏内部内容充分利用可用宽度。', css: { ...FILL, 'max-width': '100%' } },
-                { sel: 'header.AppHeader > div > .css-51utkw', at: '顶栏', what: '为顶部导航和搜索区域留出充足空间。', css: { ...FILL, width: 'auto', flex: '1 1 0%' } },
+                { sel: 'header.AppHeader', at: '顶栏', scope: { except: ['zhuanlan'] }, what: '让顶部导航栏铺满可用宽度。', css: { ...FILL, ...NO_SIDE_MARGIN } },
+                { sel: 'header.AppHeader > div', at: '顶栏', scope: { except: ['zhuanlan'] }, what: '让顶部导航栏内部内容充分利用可用宽度。', css: { ...FILL, 'max-width': '100%' } },
+                { sel: 'header.AppHeader > div > .css-51utkw', at: '顶栏', scope: { except: ['zhuanlan'] }, what: '为顶部导航和搜索区域留出充足空间。', css: { ...FILL, width: 'auto', flex: '1 1 0%' } },
                 {
                     sel: 'header.AppHeader > div > .css-51utkw > .css-51utkw',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '让顶部导航内容自然延展，不受多余宽度限制。',
                     css: { ...FILL, width: 'auto', flex: '1 1 auto' },
                 },
                 {
                     sel: 'header.AppHeader .css-1ndlr1n',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '避免顶部导航子区域被挤窄或撑出容器。',
                     css: { 'max-width': '100%', 'min-width': '0', 'box-sizing': 'border-box' },
                 },
                 {
                     sel: '.css-x84wzl',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '让搜索区域灵活使用导航栏剩余空间，并靠右排列。',
                     css: { 'min-width': '0', 'max-width': '100%', flex: '1 1 0%', 'justify-content': 'flex-end', 'box-sizing': 'border-box' },
                 },
                 {
                     sel: '.css-x84wzl .SearchBar',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '让顶部搜索框在较宽屏幕上保持舒适宽度。',
                     css: { width: 'clamp(400px, 52vw, 540px)', 'max-width': '100%', flex: '0 1 clamp(400px, 52vw, 540px)', 'box-sizing': 'border-box' },
                     media: '(min-width: 800px)',
                 },
-                { sel: '.css-x84wzl .SearchBar-tool', at: '顶栏', what: '让搜索框工具区域铺满可用空间。', css: { ...FILL, 'max-width': '100%' } },
-                { sel: '.css-14iuq0r', at: '顶栏', what: '让顶部左侧区域不再受固定宽度限制。', css: { 'max-width': 'none' } },
+                { sel: '.css-x84wzl .SearchBar-tool', at: '顶栏', scope: { except: ['zhuanlan'] }, what: '让搜索框工具区域铺满可用空间。', css: { ...FILL, 'max-width': '100%' } },
+                { sel: '.css-14iuq0r', at: '顶栏', scope: { except: ['zhuanlan'] }, what: '让顶部左侧区域不再受固定宽度限制。', css: { 'max-width': 'none' } },
                 // ── 回答 ──
                 { sel: '.QuestionHeader', at: '顶部问题栏', what: '让问题标题栏铺满可用宽度。', page: 'question', css: { ...FILL, ...NO_SIDE_MARGIN } },
                 { sel: '.QuestionHeader-content', at: '顶部问题栏', what: '让问题标题栏内容铺满区域。', page: 'question', css: { ...FILL, ...NO_SIDE_PADDING } },
@@ -379,76 +419,82 @@
                 // ── 全站 ──
                 {
                     sel: '.ContentItem-actions > :nth-child(2)',
+                    id: 'rule-dyetc9',
                     at: '主要内容 > 具体回答 > 操作栏',
                     what: '收紧回答操作按钮之间的空隙。',
                     css: { 'margin-left': '0' },
-                    except: ['/search'],
+                    scope: { except: ['search', 'zhuanlan'] },
                 },
                 {
                     sel: '.ContentItem-actions',
+                    id: 'rule-1d278uk',
                     at: '主要内容 > 具体回答',
                     what: '让回答底部操作栏与卡片内容边缘对齐。',
                     css: { 'margin-left': '-16px', 'margin-right': '-16px' },
-                    except: ['/search'],
+                    scope: { except: ['search', 'zhuanlan'] },
                 },
                 // ── 搜索 ──
                 {
                     sel: '.css-1qqx3d0 > :nth-child(2)',
+                    id: 'rule-27etwv',
                     at: '主要内容 > 具体回答 > 操作栏',
                     what: '收紧搜索结果操作按钮之间的空隙。',
                     page: 'search',
                     css: { 'margin-left': '0' },
-                    paths: ['/search'],
                 },
                 {
                     sel: '.css-1qqx3d0',
+                    id: 'rule-62a5cq',
                     at: '主要内容 > 具体回答',
                     what: '让搜索结果底部操作栏与卡片内容边缘对齐。',
                     page: 'search',
                     css: { 'margin-left': '-16px', 'margin-right': '-16px' },
-                    paths: ['/search'],
                 },
                 {
                     sel: '.Search-container',
+                    id: 'rule-1vkfa02',
                     at: '主要内容',
                     what: '让搜索页面内容铺满可用宽度。',
                     page: 'search',
                     css: { padding: '0', width: '100%' },
-                    paths: ['/search'],
                 },
                 {
                     sel: '#SearchMain',
+                    id: 'rule-9ts4t2',
                     at: '主要内容',
                     what: '让搜索结果主区域铺满可用宽度。',
                     page: 'search',
                     css: { 'margin-right': '0', width: '100%' },
-                    paths: ['/search'],
                 },
                 {
                     sel: '.SearchTabs-inner',
+                    id: 'rule-1w588qd',
                     at: '顶部',
                     what: '让搜索页顶部工具栏铺满宽度，内容保持整齐排列。',
                     page: 'search',
                     css: { display: 'flex', margin: '0', width: '100%', 'max-width': 'none', 'align-items': 'center' },
-                    paths: ['/search'],
                 },
                 {
                     sel: '.SearchTabs-searchBarContainer',
+                    id: 'rule-ky8ngp',
                     at: '顶部 > 悬浮工具栏',
                     what: '让搜索框靠到顶部工具栏右侧。',
                     page: 'search',
                     css: { 'margin-left': 'auto', flex: '0 0 auto' },
-                    paths: ['/search'],
                 },
                 // ── 全站 ──
                 {
                     sel: 'div:has(> header.AppHeader)',
+                    scope: { except: ['zhuanlan'] },
                     at: '顶栏',
                     what: '让顶部导航栏与页面内容左右对齐，避免右侧出现横向溢出。',
                     script: 'zhihu-header-width',
                     title: '顶栏宽度自适应',
                     id: 'zhihu-header-width',
                 },
+                // ── 专栏 ──
+                { sel: '.css-1ni4jcm, .css-c0fani, .css-kjzwqj', at: '主要内容', what: '正文及其父级宽度拉伸到 100%', page: 'zhuanlan', css: { width: '100%' } },
+                { sel: '.css-kjzwqj', at: '主要内容', what: '正文父级左右内边距清零', page: 'zhuanlan', css: NO_SIDE_PADDING },
             ],
 
             block: [
@@ -468,21 +514,23 @@
                 { sel: '.css-ruapjk', at: '顶栏', what: '头像入口', hosts: ['www.zhihu.com'] },
                 {
                     sel: '.ContentItem-actions > :first-child',
+                    id: 'rule-1hokv9d',
                     at: '主要内容 > 具体回答 > 操作栏',
                     what: '回答赞同和反对按钮',
                     hosts: ['www.zhihu.com'],
-                    except: ['/search'],
+                    scope: { except: ['search'] },
                 },
                 { sel: '[aria-label="喜欢"]', at: '主要内容 > 具体回答 > 操作栏', what: '喜欢按钮', hosts: ['www.zhihu.com'] },
                 { sel: '[data-tooltip="解释这篇内容"]', at: '主要内容 > 具体回答 > 操作栏', what: '解释按钮', hosts: ['www.zhihu.com'] },
-                { sel: '.CornerButtonsGroup', what: 'AI 助手', pos: '右下角', hosts: ['www.zhihu.com'] },
+                { sel: '.CornerButtonsGroup', what: 'AI 助手', pos: '右下角', id: 'rule-xoo44w' },
+                { sel: '.Reward', at: '底部', what: '赞赏入口', id: 'rule-g2om9q' },
+                { sel: '.Post-Sub', at: '文章 > 底部', what: '推荐阅读' },
                 // ── 首页 ──
                 { sel: '.WriteArea', at: '主要内容', what: '写回答区域', page: 'home', hosts: ['www.zhihu.com'] },
                 // ── 回答 ──
                 { sel: '.QuestionHeader-side', at: '悬浮顶栏', what: '问题栏右侧区域', page: 'question', hosts: ['www.zhihu.com'] },
                 { sel: '.QuestionHeader-footer', at: '顶部问题栏', what: '问题栏底部操作区', page: 'question', hosts: ['www.zhihu.com'] },
                 { sel: '.FollowButton', what: '关注按钮', page: 'question', hosts: ['www.zhihu.com'] },
-                { sel: '.Reward', at: '具体回答 > 底部', what: '赞赏入口', page: 'question', hosts: ['www.zhihu.com'] },
                 { sel: '.css-140jo2', at: '具体回答 > 评论区', what: '评论发布时间和地点', page: 'question', hosts: ['www.zhihu.com'] },
                 { sel: '.css-dvccr2', at: '具体回答 > 顶部', what: '文章赞同人数', page: 'question', hosts: ['www.zhihu.com'] },
                 { sel: '.css-a3pqj1', at: '评论页', what: '评论框', page: 'question', hosts: ['www.zhihu.com'] },
@@ -491,12 +539,13 @@
                 // ── 搜索 ──
                 {
                     sel: '.css-1qqx3d0 > :first-child',
+                    id: 'rule-1vma5ob',
                     at: '主要内容 > 具体回答 > 操作栏',
                     what: '搜索结果赞同和反对按钮',
                     page: 'search',
                     hosts: ['www.zhihu.com'],
-                    paths: ['/search'],
                 },
+                { sel: '.css-1k7kjr8', at: '主要内容', what: 'AI 直答', page: 'search' },
             ],
         },
         // ════════════ 哔哩哔哩（bilibili.com）════════════
@@ -610,35 +659,18 @@
             id: 'x',
             name: '推特',
             hosts: ['x.com'],
-            pages: { global: '全站', home: '首页', post: '帖子' },
+            pages: { global: '全站' },
 
             style: [
                 // ── 全站 ──
-                { sel: 'main > :only-child', at: '主区 > 主栏', what: '宽度拉伸', css: { width: '100%', 'max-width': 'none' } },
-                { sel: '.r-1ye8kvj', at: '主区', what: '宽度拉伸', css: { width: '100%', 'max-width': 'none', 'min-width': '0' } },
+                { sel: 'div:has(main)[class]', at: '主区', what: '页面容器去掉 1024 / 1280 的宽度上限', css: { 'max-width': 'none' } },
+                { sel: 'div:has(> main)', at: '主区', what: '让 main 吃满父容器', css: { '--x-main-column-width': '100%' } },
+                { sel: 'main', at: '主区', what: '让正文吃满 main', css: { '--x-timeline-max-width': '100%' } },
             ],
 
             block: [
                 // ── 全站 ──
-                {
-                    sel: 'article .r-kzbkwu > :last-child',
-                    at: '信息流 > 信息',
-                    what: '操作栏',
-                    hosts: ['x.com'],
-                    paths: ['/home'],
-                    exact: true,
-                    pathIncludes: ['/status/'],
-                    id: 'rule-1bvuu3s',
-                },
-                { sel: 'header[role="banner"]', what: '左栏', hosts: ['x.com'] },
-                { sel: '[data-testid="sidebarColumn"]', what: '右栏', hosts: ['x.com'] },
-                // ── 首页 ──
-                { sel: '[aria-label="主页时间线"] > :nth-child(3)', what: '发布', page: 'home', hosts: ['x.com'], paths: ['/home'], exact: true },
-                { sel: '.r-494qqr', what: 'App 下载提示', page: 'home', hosts: ['x.com'], paths: ['/home'], exact: true },
-                // ── 帖子 ──
-                { sel: 'article .r-qklmqi > :first-child', at: '楼层 > 楼主', what: '操作栏', page: 'post', hosts: ['x.com'], pathIncludes: ['/status/'] },
-                { sel: '[data-testid="inline_reply_offscreen"]', what: '发布', page: 'post', hosts: ['x.com'], pathIncludes: ['/status/'] },
-                { sel: '.r-ttdzmv', at: '楼层', what: '空隙', page: 'post', hosts: ['x.com'], pathIncludes: ['/status/'] },
+                { sel: '.hidden', what: '左栏、右栏、回帖（一键屏蔽）' },
             ],
         },
         // ════════════ 抖音（douyin.com）════════════
@@ -665,45 +697,34 @@
             name: '南+',
             hosts: ['south-plus.net'],
             pages: { global: '全站', home: '首页', tea: '茶馆', post: '帖子' },
+            routes: {
+                home: { match: /^south-plus\.net\/simple\/(?:index\.php)?$/ },
+                tea: { match: /^south-plus\.net\/simple\/index\.php\?f9\b/ },
+                post: { match: /^south-plus\.net\/simple\/index\.php\?t\d+/ },
+            },
 
             style: [],
 
             block: [
-                // ── 全站 ──
-                { sel: '.container>center', at: '底部', what: '切换桌面版按钮', hosts: ['south-plus.net'], paths: ['/simple/index.php'], exact: true },
-                { sel: 'body>center', at: '底部', what: '脚注', hosts: ['south-plus.net'], paths: ['/simple/index.php'], exact: true },
-                { sel: '.pages', at: '顶部', what: '顶部翻页栏', hosts: ['south-plus.net'], paths: ['/simple/index.php'], exact: true },
+                // ── 全站（只在茶馆页和帖子页）──
+                { sel: '.container>center', at: '底部', what: '切换桌面版按钮', hosts: ['south-plus.net'], scope: { only: ['tea', 'post'] }, id: 'rule-1xt1u1g' },
+                { sel: 'body>center', at: '底部', what: '脚注', hosts: ['south-plus.net'], scope: { only: ['tea', 'post'] }, id: 'rule-3mf7kx' },
+                { sel: '.pages', at: '顶部', what: '顶部翻页栏', hosts: ['south-plus.net'], scope: { only: ['tea', 'post'] }, id: 'rule-vjxeh2' },
                 {
                     sel: '.btn-danger',
                     at: '顶部 > 路径栏',
                     what: '发布主题按钮',
                     pos: '右上角',
                     hosts: ['south-plus.net'],
-                    paths: ['/simple/index.php'],
-                    exact: true,
+                    scope: { only: ['tea', 'post'] },
+                    id: 'rule-1jowa6a',
                 },
                 // ── 茶馆 ──
-                { sel: '.by', at: '信息流 > 信息', what: '帖子发布时间等信息', page: 'tea', hosts: ['south-plus.net'], paths: ['/simple/index.php'], exact: true },
+                { sel: '.by', at: '信息流 > 信息', what: '帖子发布时间等信息', page: 'tea', hosts: ['south-plus.net'], id: 'rule-1dpuzhd' },
                 // ── 帖子 ──
-                {
-                    sel: '.btn-outline-secondary',
-                    at: '楼层',
-                    what: '回复当前楼',
-                    page: 'post',
-                    hosts: ['south-plus.net'],
-                    paths: ['/simple/index.php'],
-                    exact: true,
-                },
-                { sel: 'form[name="FORM"]', what: '发布', page: 'post', hosts: ['south-plus.net'], paths: ['/simple/index.php'], exact: true },
-                {
-                    sel: '.blockquote',
-                    at: '楼层 > 资源',
-                    what: '购买警告',
-                    page: 'post',
-                    hosts: ['south-plus.net'],
-                    paths: ['/simple/index.php'],
-                    exact: true,
-                },
+                { sel: '.btn-outline-secondary', at: '楼层', what: '回复当前楼', page: 'post', hosts: ['south-plus.net'], id: 'rule-18hcwqq' },
+                { sel: 'form[name="FORM"]', what: '发布', page: 'post', hosts: ['south-plus.net'], id: 'rule-17d5oq4' },
+                { sel: '.blockquote', at: '楼层 > 资源', what: '购买警告', page: 'post', hosts: ['south-plus.net'], id: 'rule-yuxzo7' },
             ],
         },
         // ════════════ 老王论坛（laowang.vip）════════════
@@ -712,6 +733,9 @@
             name: '老王论坛',
             hosts: ['laowang.vip'],
             pages: { global: '全站', post: '帖子页' },
+            routes: {
+                post: { match: /^laowang\.vip\/forum\.php/ },
+            },
 
             style: [],
 
@@ -728,11 +752,12 @@
             id: '18comic',
             name: '禁漫天堂',
             hosts: ['18comic.vip'],
+            pages: { home: '首页' },
 
             style: [],
 
             block: [
-                // ── 全部 ──
+                // ── 首页 ──
                 { sel: '.col-sm-3', what: '广告栏', hosts: ['18comic.vip'] },
             ],
         },
@@ -741,12 +766,15 @@
             id: 'sehuatang',
             name: '98 堂',
             hosts: ['sehuatang.net'],
-            pages: { discussion: '综合讨论区' },
+            pages: { forum: '区页' },
+            routes: {
+                forum: { match: /^sehuatang\.net\/forum\.php/ },
+            },
 
             style: [],
 
             block: [
-                // ── 综合讨论区 ──
+                // ── 区页 ──
                 { sel: '.n5_zdtys>ul', what: '通知', hosts: ['sehuatang.net'] },
             ],
         },
@@ -755,7 +783,11 @@
             id: 'xsijishe',
             name: '司机社',
             hosts: ['xsijishe.com'],
-            pages: { global: '全站', post: '帖子' },
+            pages: { global: '全站', home: '首页', post: '帖子' },
+            routes: {
+                home: { match: /^xsijishe\.com\/forum\.php\?(?:.*&)?mod=guide\b/ },
+                post: { match: /^xsijishe\.com\/forum\.php\?(?:.*&)?mod=viewthread\b/ },
+            },
 
             style: [],
 
@@ -765,18 +797,18 @@
                 { sel: '.xxm-bottom', what: '', page: 'global', hosts: ['xsijishe.com'] },
                 { sel: '.xxmgapb', what: '间隔', pos: '页脚下方', page: 'global', hosts: ['xsijishe.com'] },
                 // ── 帖子 ──
-                { sel: '.xxm-reply-meta', at: '楼层', what: '发帖时间、点赞、点踩', hosts: ['xsijishe.com'] },
-                { sel: '.xxm-ratelog', at: '楼层', what: '评分', hosts: ['xsijishe.com'] },
-                { sel: '.authortitle', at: '楼层 > 用户栏', what: '等级', hosts: ['xsijishe.com'] },
-                { sel: '.vtxxmpost', what: '发布', hosts: ['xsijishe.com'] },
-                { sel: '.jnpar-m-tip', at: '楼层', what: '购买', hosts: ['xsijishe.com'] },
-                { sel: '.mtw', at: '楼层', what: '人数', hosts: ['xsijishe.com'] },
+                { sel: '.xxm-reply-meta', at: '楼层', what: '发帖时间、点赞、点踩', page: 'post', hosts: ['xsijishe.com'] },
+                { sel: '.xxm-ratelog', at: '楼层', what: '评分', page: 'post', hosts: ['xsijishe.com'] },
+                { sel: '.authortitle', at: '楼层 > 用户栏', what: '等级', page: 'post', hosts: ['xsijishe.com'] },
+                { sel: '.vtxxmpost', what: '发布', page: 'post', hosts: ['xsijishe.com'] },
+                { sel: '.jnpar-m-tip', at: '楼层', what: '购买', page: 'post', hosts: ['xsijishe.com'] },
+                { sel: '.mtw', at: '楼层', what: '人数', page: 'post', hosts: ['xsijishe.com'] },
             ],
         },
-        // ════════════ YouTube 移动版（m.youtube.com）════════════
+        // ════════════ YouTube（m.youtube.com）════════════
         {
             id: 'youtube-mobile',
-            name: 'YouTube 移动版',
+            name: 'YouTube',
             hosts: ['m.youtube.com'],
             pages: { home: '首页' },
 
@@ -837,6 +869,17 @@
         },
     ];
 
+    // 左栏的分组（可折叠）：按此顺序显示；组内站点按 sites 里的顺序。
+    // 每个站点都要写进某个分组，没写的会被归入「其他」并告警。
+    const GROUPS = [
+        { id: 'forum', name: '论坛', sites: ['zhihu', 'tieba', 'nga'] },
+        { id: 'video', name: '视频', sites: ['bilibili', 'douyin', 'youtube-mobile'] },
+        { id: 'drive', name: '网盘', sites: ['115', '123pan'] },
+        { id: 'gray', name: '灰产', sites: ['x', 'v2ex', 'linuxdo', 'nodeseek'] },
+        { id: 'aggregate', name: '聚合', sites: ['javdb', '18comic'] },
+        { id: 'bbs', name: '论坛', sites: ['sehuatang', 'southplus', 'laowang', 'xsijishe'] },   // 与第一组同名，按你的分类分开
+    ];
+
     /* ╔══════════════════════════════════════════════════════════════╗
      * ║  第 2 层　模型：把数据规整成运行时对象                          ║
      * ╚══════════════════════════════════════════════════════════════╝ */
@@ -862,8 +905,14 @@
     const matchesHost = (route, host) =>
         !route.hosts || route.hosts.some(domain => hostMatches(host, domain));
 
-    /** paths / exact / pathIncludes 的「正向」条件；一条都没写 = 所有路径都满足。 */
-    function matchesPositive(route, path) {
+    /**
+     * paths / exact / pathIncludes / match 的「正向」条件；一条都没写 = 所有地址都满足。
+     * match 是一条正则，测试串是「域名 + 路径 + 参数」，如 'www.zhihu.com/search?q=1'
+     * （不含 # 之后的部分），所以一条正则就能同时限定 站点 / 子站 / 路径 / 参数。
+     */
+    function matchesPositive(route, host, path, search = '') {
+        if (route.match) return route.match.test(host + path + search);
+
         const positives = [];
         if (route.paths) {
             positives.push(route.exact
@@ -876,15 +925,15 @@
         return !positives.length || positives.some(Boolean);
     }
 
-    /** 规则的域名 / 路径 / 作用域条件是否满足（不含开关状态）。 */
-    function matchesRoute(route, host, path) {
+    /** 规则的域名 / 地址 / 作用域条件是否满足（不含开关状态）。 */
+    function matchesRoute(route, host, path, search = '') {
         if (!matchesHost(route, host)) return false;
-        if (!matchesPositive(route, path)) return false;
+        if (!matchesPositive(route, host, path, search)) return false;
         if (route.except && route.except.some(prefix => pathHasPrefix(path, prefix))) return false;
 
-        const { scope } = route;   // 具名路由写成的白 / 黑名单（见 routes / scope）
-        if (scope?.only && !scope.only.some(def => matchesPositive(def, path))) return false;
-        if (scope?.except && scope.except.some(def => matchesPositive(def, path))) return false;
+        const { scope } = route;   // 具名页面（routes）写成的白 / 黑名单，或由 page 隐式绑定
+        if (scope?.only && !scope.only.some(def => matchesPositive(def, host, path, search))) return false;
+        if (scope?.except && scope.except.some(def => matchesPositive(def, host, path, search))) return false;
         return true;
     }
 
@@ -937,6 +986,7 @@
         return checker;
     }
 
+    const isRegExp = value => Object.prototype.toString.call(value) === '[object RegExp]';
     const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const isStringList = value =>
         Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item !== '');
@@ -946,7 +996,8 @@
         'sel', 'at', 'what', 'pos', 'page', 'css', 'hosts', 'paths', 'exact', 'pathIncludes',
         'except', 'media', 'off', 'script', 'note', 'title', 'id', 'scope',
     ]);
-    const ROUTE_KEYS = new Set(['label', 'paths', 'exact', 'pathIncludes']);
+    const ROUTE_KEYS = new Set(['label', 'match', 'paths', 'exact', 'pathIncludes']);
+    const GROUP_KEYS = new Set(['id', 'name', 'sites']);
     const SCOPE_KEYS = new Set(['only', 'except']);
     const RULE_TYPES = {
         sel: 'string', at: 'string', what: 'string', pos: 'string', page: 'string', title: 'string',
@@ -972,8 +1023,9 @@
         return parts;
     }
 
-    /** 路由 → 人话：'/search（含子路径）'、'/（精确）'、'含 /status/'。 */
+    /** 路由 → 人话：'/^zhuanlan\\.zhihu\\.com\\//'、'/search（含子路径）'、'/（精确）'、'含 /status/'。 */
     const describeRoute = def => [
+        ...(def.match ? ['/' + def.match.source + '/'] : []),
         ...(def.paths || []).map(path => path + (def.exact ? '（精确）' : '（含子路径）')),
         ...(def.pathIncludes || []).map(part => '含 ' + part),
     ].join('、');
@@ -995,7 +1047,16 @@
                 if (def[key] !== undefined && !isStringList(def[key])) c.fail(`${key} 必须是非空的字符串数组`);
             }
             if (def.exact !== undefined && typeof def.exact !== 'boolean') c.fail('exact 必须是 boolean');
-            if (def.paths === undefined && def.pathIncludes === undefined) c.fail('paths / pathIncludes 至少写一个');
+            if (def.match !== undefined) {
+                if (!isRegExp(def.match)) c.fail('match 必须是正则表达式（/.../）');
+                else if (def.match.global || def.match.sticky) c.fail('match 不能带 g / y 标志（匹配结果会忽真忽假）');
+                else if (!def.match.source.startsWith('^')) c.warn('match 应以 ^ 开头，把域名锚定住，否则别的网址里带上这段文字也会匹配');
+                if (['paths', 'exact', 'pathIncludes'].some(key => def[key] !== undefined)) {
+                    c.fail('match 不能与 paths / exact / pathIncludes 混用');
+                }
+            } else if (def.paths === undefined && def.pathIncludes === undefined) {
+                c.fail('match / paths / pathIncludes 至少写一个');
+            }
             if (Array.isArray(def.paths) && def.paths.some(path => typeof path === 'string' && !path.startsWith('/'))) {
                 c.fail('paths 里的路径必须以 / 开头');
             }
@@ -1003,22 +1064,33 @@
             const label = def.label || pages.find(page => page.id === id)?.label;
             if (!label) c.warn('没有 label，也不在 pages 里，界面上将直接显示 id');
             if (c.failed) continue;
-            routes[id] = { id, label: label || id, paths: def.paths, exact: def.exact, pathIncludes: def.pathIncludes };
+            routes[id] = { id, label: label || id, match: def.match, paths: def.paths, exact: def.exact, pathIncludes: def.pathIncludes };
         }
         return routes;
     }
 
     /**
      * 规则的作用域：
-     *   routeScope  进入匹配的部分 { only?: 路由[], except?: 路由[] }（仅 scope 写法产生）
-     *   info        给界面显示的 { declared, only: [{label, detail}], except: [...] }
-     *               scope 写法和旧的 paths / except 写法都会换算成 info。
+     *   routeScope  进入匹配的部分 { only?: 路由[], except?: 路由[] }
+     *               来源：显式 scope，或「page 与某个 routes 同名」时的隐式绑定。
+     *   info        给界面显示的 { declared, bound, only: [{label, detail}], except: [...] }
+     *               scope 写法和旧的 paths / except 写法都会换算成 info；
+     *               bound 表示由 page 隐式绑定（页签已经说明了页面，界面不再重复标注）。
      */
-    function buildScope(site, raw, c) {
-        const info = { declared: false, only: [], except: [] };
+    function buildScope(site, raw, c, page) {
+        const info = { declared: false, bound: false, only: [], except: [] };
         let routeScope;
 
         if (raw.scope === undefined) {
+            const legacy = LEGACY_ROUTE_KEYS.some(key => raw[key] !== undefined);
+            const pageRoute = !legacy && page !== GLOBAL_PAGE ? site.routes[page] : undefined;
+            if (pageRoute) {
+                routeScope = { only: [pageRoute] };
+                info.declared = true;
+                info.bound = true;
+                info.only.push({ label: pageRoute.label, detail: describeRoute(pageRoute) });
+                return { routeScope, info };
+            }
             if (Array.isArray(raw.paths)) {
                 info.only.push(...raw.paths.map(path => ({
                     label: raw.exact ? `${path}（精确）` : path,
@@ -1112,10 +1184,10 @@
             }
         }
 
-        const { routeScope, info } = buildScope(site, raw, c);
+        const page = raw.page || site.defaultPage;
+        const { routeScope, info } = buildScope(site, raw, c, page);
         if (c.failed) return null;
 
-        const page = raw.page || site.defaultPage;
         const pageLabel = site.pages.find(p => p.id === page)?.label;
 
         return {
@@ -1191,6 +1263,14 @@
                 if (!pageIds.has(rule.page)) report(false, where, `page "${rule.page}" 不在该站点的 pages 里，界面上看不到`);
             }
         }
+        // 站点定义了 routes，就要求每个内容页都有同名路由，否则那个页面的规则不受地址约束
+        if (Object.keys(site.routes).length) {
+            for (const page of contentPages) {
+                if (!site.routes[page.id]) {
+                    report(false, site.id, `页面 "${page.id}"（${page.label}）没有同名的 routes，它的规则会在所有地址生效`);
+                }
+            }
+        }
         return site;
     }
 
@@ -1204,24 +1284,55 @@
         }
         sites.push(site);
     }
+
+    /** 站点分组（左栏折叠用）：按 GROUPS 的顺序；没写进任何分组的站点归入「其他」。 */
+    const groups = [];
+    {
+        const placed = new Set();
+        for (const rawGroup of GROUPS) {
+            const c = makeChecker('分组/' + (isPlainObject(rawGroup) && rawGroup.id ? rawGroup.id : '?'));
+            if (!isPlainObject(rawGroup)) { c.fail('分组必须是对象'); continue; }
+            checkKeys(rawGroup, GROUP_KEYS, c);
+            if (typeof rawGroup.id !== 'string' || !rawGroup.id) c.fail('缺少 id');
+            if (typeof rawGroup.name !== 'string' || !rawGroup.name) c.fail('缺少 name');
+            if (!isStringList(rawGroup.sites)) c.fail('sites 必须是非空的站点 id 数组');
+            if (groups.some(group => group.id === rawGroup.id)) c.fail('分组 id 重复');
+            if (c.failed) continue;
+
+            const members = [];
+            for (const siteId of rawGroup.sites) {
+                const site = sites.find(candidate => candidate.id === siteId);
+                if (!site) c.warn(`站点 "${siteId}" 不存在`);
+                else if (placed.has(siteId)) c.warn(`站点 "${siteId}" 已在别的分组里`);
+                else { placed.add(siteId); members.push(site); }
+            }
+            if (members.length) groups.push({ id: rawGroup.id, name: rawGroup.name, sites: members });
+        }
+        const rest = sites.filter(site => !placed.has(site.id));
+        if (rest.length) {
+            report(false, '分组', `站点 ${rest.map(site => site.name).join('、')} 不在任何分组里，已放进「其他」（请加进 GROUPS）`);
+            groups.push({ id: 'other', name: '其他', sites: rest });
+        }
+    }
+
     const host = location.hostname.toLowerCase();
     const currentSite = sites.find(site => site.hosts.some(domain => hostMatches(host, domain)));
 
     /** 把校验结果汇总到控制台（默认折叠）。设置面板顶栏另有数量提示。 */
     function printLintReport() {
-        const unscoped = sites.flatMap(site => FEATURES.flatMap(({ key }) =>
-            site.rules[key]
-                .filter(rule => rule.isGlobal && !rule.scopeInfo.declared)
-                .map(rule => `${site.name} · ${rule.sel}`)));
-        if (!issues.length && !unscoped.length) return;
+        // 有多个页面却没有 routes 的站点：页面规则没有地址约束（不算错误，补上 routes 即自动生效）
+        const unbound = sites
+            .filter(site => !Object.keys(site.routes).length && site.pages.filter(page => page.id !== GLOBAL_PAGE).length > 1)
+            .map(site => site.name);
+        if (!issues.length && !unbound.length) return;
 
         const errors = issues.filter(issue => issue.fatal).length;
-        console.groupCollapsed(`[beautify] 规则检查：${errors} 项错误（对应规则已丢弃）、${issues.length - errors} 项提示、${unscoped.length} 条全站规则未声明作用域`);
+        console.groupCollapsed(`[beautify] 规则检查：${errors} 项错误（对应规则已丢弃）、${issues.length - errors} 项提示、${unbound.length} 个多页面站点没有 routes`);
         for (const issue of issues) {
             console[issue.fatal ? 'error' : 'warn'](`${issue.fatal ? '[错误]' : '[提示]'} ${issue.where}：${issue.message}`);
         }
-        if (unscoped.length) {
-            console.info("全站规则未声明作用域（确认全站都生效就写 scope: 'all'）：\n" + unscoped.join('\n'));
+        if (unbound.length) {
+            console.info('这些站点有多个页面但没有 routes，页面规则不受地址约束：' + unbound.join('、'));
         }
         console.groupEnd();
     }
@@ -1241,6 +1352,7 @@
             feature: (siteId, feature) => `beautify:${feature}-enabled:${siteId}`,
             rule: (siteId, feature, ruleId) => `beautify:item:${feature}:${siteId}:${ruleId}`,
             legacyAll: siteId => `beautify:enabled:${siteId}`,   // 更早版本的单一总开关
+            groupCollapsed: groupId => `beautify:ui-group-collapsed:${groupId}`,
         };
 
         // 本页写入或收到变更通知的值。读取时优先用它，避免依赖管理器的内部更新时机。
@@ -1278,6 +1390,10 @@
                 return rule.defaultOn;
             },
             setRuleEnabled: (site, rule, on) => write(keys.rule(site.id, rule.feature, rule.id), on),
+
+            /** 左栏分组是否折叠（界面状态，默认展开）。 */
+            groupCollapsed: groupId => read(keys.groupCollapsed(groupId)) ?? false,
+            setGroupCollapsed: (groupId, on) => write(keys.groupCollapsed(groupId), on),
 
             /** 该站点任何开关在别的标签页被修改时调用 onChange。 */
             watch(site, onChange) {
@@ -1665,12 +1781,13 @@
         const scripts = createScriptRunner(site);
         const routeListeners = new Set();   // 设置面板订阅路由变化，用来重新检测规则状态
         let path = location.pathname;
+        let search = location.search;   // 参数也参与页面判断（如 forum.php?mod=viewthread）
 
         const isSwitchedOn = rule =>
             Store.siteEnabled(site) &&
             Store.featureEnabled(site, rule.feature) &&
             Store.ruleEnabled(site, rule);
-        const isActive = rule => isSwitchedOn(rule) && matchesRoute(rule.route, host, path);
+        const isActive = rule => isSwitchedOn(rule) && matchesRoute(rule.route, host, path, search);
 
         /** 按当前开关与路径，重新生成整张样式表并通知脚本规则。 */
         function refresh() {
@@ -1685,8 +1802,9 @@
 
         Store.watch(site, refresh);
         watchRouteChanges(() => {
-            if (location.pathname === path) return;
+            if (location.pathname === path && location.search === search) return;
             path = location.pathname;
+            search = location.search;
             refresh();   // 避免 /home 的规则残留到帖子页等其他路由
             routeListeners.forEach(listener => listener());
         });
@@ -1738,12 +1856,13 @@
         /** 当前页面上，这条规则的状态：{ state, detail, hits? }。 */
         function evaluate(site, rule) {
             const path = location.pathname;
+            const search = location.search;
             if (rule.kind === 'note') return { state: 'note', detail: '仅展示，不生效' };
 
             const off = offReason(site, rule);
             if (off) return { state: 'off', detail: off };
             if (!matchesHost(rule.route, host)) return { state: 'host', detail: `当前域名 ${host} 不在规则的 hosts 内` };
-            if (!matchesRoute(rule.route, host, path)) return { state: 'route', detail: `当前路径 ${path} 不在规则的作用域内` };
+            if (!matchesRoute(rule.route, host, path, search)) return { state: 'route', detail: `当前地址 ${path}${search} 不在规则的作用域内` };
             if (rule.kind === 'script') return { state: 'script', detail: '脚本规则：只能检测开关与路径，无法检测页面元素' };
             if (rule.media && !window.matchMedia(rule.media).matches) {
                 return { state: 'media', detail: `当前窗口不满足媒体查询 ${rule.media}` };
@@ -1762,7 +1881,7 @@
 
         /** 站点里已定义的路由中，哪些匹配当前路径。 */
         const currentRoutes = site =>
-            Object.values(site.routes).filter(def => matchesPositive(def, location.pathname));
+            Object.values(site.routes).filter(def => matchesPositive(def, host, location.pathname, location.search));
 
         return { STATES, evaluate, currentRoutes };
     })();
@@ -1814,6 +1933,15 @@ button,input{font:inherit;}
 .sidebar{min-height:0;overflow:auto;background:#fff;border-right:1px solid #e4e8ef;padding:24px 14px;}
 .side-heading{padding:0 10px 12px;color:#8994a5;font-size:11px;font-weight:750;letter-spacing:.09em;}
 .site-list{display:flex;flex-direction:column;gap:4px;}
+.site-group{margin-bottom:4px;}
+.group-head{width:100%;display:flex;align-items:center;gap:6px;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:#7a879b;font-size:12px;font-weight:800;text-align:left;cursor:pointer;}
+.group-head:hover{background:#f5f7fb;}
+.group-head.has-active .group-name{color:#245bb5;}
+.group-caret{display:inline-block;width:11px;font-size:11px;transition:transform .12s;}
+.collapsed .group-caret{transform:rotate(-90deg);}
+.group-name{flex:1;min-width:0;}
+.group-count{font-weight:700;color:#a3adbd;}
+.group-body[hidden]{display:none;}
 .site-row{display:flex;align-items:center;gap:3px;margin:2px 0;}
 .site-button{min-width:0;flex:1;width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 8px;border:0;border-radius:9px;background:transparent;color:#4e5b70;text-align:left;cursor:pointer;}
 .site-row-toggle{flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:5px 3px;cursor:pointer;}
@@ -1859,7 +1987,6 @@ button,input{font:inherit;}
 .scope-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;background:#fde9e7;color:#a33a2f;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:10px;font-weight:700;vertical-align:1px;}
 .scope-only{background:#e6f0ff;color:#245bb5;}
 .scope-all{background:#eef1f5;color:#5d6b80;}
-.scope-undeclared{background:#fff2d6;color:#95600c;}
 .rule-status{flex:0 0 auto;align-self:flex-start;margin-top:1px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap;cursor:default;}
 .tone-ok{background:#e3f5e9;color:#1d7a43;}
 .tone-warn{background:#fff2d6;color:#95600c;}
@@ -1941,14 +2068,16 @@ button,input{font:inherit;}
 
     /**
      * 规则的作用域徽标：白名单显示生效页面，黑名单显示失效页面。
-     * 全站规则没细分显示「全站 · 未细分」；页面规则没写作用域就不显示。
+     * 全站规则显示「全站」；由 page 隐式绑定到页面的规则不显示（页签已经说明了页面）。
      */
     function buildScopeBadge(rule) {
-        const { declared, only, except } = rule.scopeInfo;
+        const { declared, bound, only, except } = rule.scopeInfo;
         const names = items => items.map(item => item.label).join('、');
         const details = items => items
             .map(item => (item.label === item.detail ? item.label : `${item.label}：${item.detail}`))
             .join('\n');
+
+        if (bound) return null;
 
         let text, tone, title;
         if (only.length) {
@@ -1959,14 +2088,10 @@ button,input{font:inherit;}
             text = '黑名单 · 不含 ' + names(except);
             tone = 'except';
             title = '这些页面不生效，其余页面都生效：\n' + details(except);
-        } else if (declared) {
+        } else if (declared || rule.isGlobal) {
             text = '全站';
             tone = 'all';
-            title = '已确认：站点所有页面都生效';
-        } else if (rule.isGlobal) {
-            text = '全站 · 未细分';
-            tone = 'undeclared';
-            title = "还没声明作用域，目前等同于所有页面。确认全站就写 scope: 'all'，要细分就写 scope 或 paths / except。";
+            title = '没有页面限制：站点所有页面都生效';
         } else {
             return null;
         }
@@ -1980,6 +2105,7 @@ button,input{font:inherit;}
     /**
      * @param {object}   ctx
      * @param {object[]} ctx.sites        全部站点（模型）
+     * @param {object[]} ctx.groups       左栏分组 [{ id, name, sites }]
      * @param {object}   ctx.currentSite  当前网页所属站点（可能为 undefined）
      * @param {Function} ctx.onSiteChange 某站点的开关被改动后调用（用于立即刷新当前页）
      * @param {Function} ctx.onRoute      订阅当前页路径变化；返回取消订阅的函数
@@ -2104,7 +2230,7 @@ button,input{font:inherit;}
             for (const cell of statusCells) paintStatus(cell, results.get(cell.rule));
 
             const routeNames = RuleProbe.currentRoutes(site).map(def => def.label);
-            probeBar.append(el('span', '', '当前页面'), el('span', 'probe-path', location.pathname));
+            probeBar.append(el('span', '', '当前页面'), el('span', 'probe-path', location.pathname + location.search));
             if (Object.keys(site.routes).length) {
                 probeBar.append(el('span', '', routeNames.length ? '· ' + routeNames.join('、') : '· 未匹配任何已定义的路由'));
             }
@@ -2287,6 +2413,7 @@ button,input{font:inherit;}
                 if (active) button.setAttribute('aria-current', 'page');
                 else button.removeAttribute('aria-current');
             }
+            for (const { head, siteIds } of groupHeads) head.classList.toggle('has-active', siteIds.has(site.id));
         }
 
         // ── 左栏：网站列表 ──
@@ -2317,7 +2444,32 @@ button,input{font:inherit;}
             return row;
         }
 
-        for (const site of ctx.sites) siteList.append(renderSiteRow(site));
+        // 分组折叠：折叠状态保存到存储，下次打开保持
+        const groupHeads = [];
+        for (const group of ctx.groups || [{ id: 'all', name: '全部', sites: ctx.sites }]) {
+            const wrap = el('section', 'site-group');
+            const head = el('button', 'group-head');
+            head.type = 'button';
+            head.append(el('span', 'group-caret', '▾'), el('span', 'group-name', group.name), el('span', 'group-count', String(group.sites.length)));
+            const body = el('div', 'group-body');
+            for (const site of group.sites) body.append(renderSiteRow(site));
+
+            const applyCollapsed = collapsed => {
+                body.hidden = collapsed;
+                wrap.classList.toggle('collapsed', collapsed);
+                head.setAttribute('aria-expanded', String(!collapsed));
+            };
+            applyCollapsed(Store.groupCollapsed(group.id));
+            head.addEventListener('click', () => {
+                const collapsed = !body.hidden;
+                applyCollapsed(collapsed);
+                Store.setGroupCollapsed(group.id, collapsed);
+            });
+
+            wrap.append(head, body);
+            siteList.append(wrap);
+            groupHeads.push({ head, siteIds: new Set(group.sites.map(site => site.id)) });
+        }
 
         renderSite(state.site);
         // 单页应用切换路由后：立即重测一次，等页面渲染后再测一次
@@ -2340,6 +2492,7 @@ button,input{font:inherit;}
 
     GM_registerMenuCommand('设置', () => openSettingsPanel({
         sites,
+        groups,
         currentSite,
         onSiteChange: site => { if (runtime?.site === site) runtime.refresh(); },
         onRoute: listener => runtime?.subscribe(listener),
